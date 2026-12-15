@@ -1,0 +1,46 @@
+# ------------------------------------------------------------------
+# Server-specific files: NEVER commit. Each server (local WAMP, live
+# cPanel) keeps its own copy. Templates: *.example.php next to them.
+# ------------------------------------------------------------------
+
+# Database credentials
+users/config/config.php
+super/include/config.php
+includes/config.php
+
+# Payment keys, SMTP passwords
+super/include/secrets.php
+users/secret/email_config.php
+super/secret/email_config.php
+
+# Files with passwords / admin logins
+users/readme
+super/readme
+users/dd
+super/dd
+users/config/setup_default_account.php
+
+# User uploads (payment screenshots, profile photos, renewals) - live server keeps its own
+users/uploads/
+super/uploads/
+super/super/uploads/
+
+# Logs
+*.log
+error_log
+error_log.txt
+users/logs/
+super/logs/
+
+# Nested git repositories inside vendor libraries
+**/vendor/**/.git/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/settings.local.json

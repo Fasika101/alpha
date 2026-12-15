@@ -1,0 +1,11 @@
+# cPanel "Git Version Control" deployment.
+# Copies the repository into the live site WITHOUT deleting anything there,
+# so server-only files (config.php, secrets.php, email_config.php, uploads,
+# logs) are never touched: they are not in git, so they are never copied over.
+#
+# If the site does not live directly in public_html, change DEPLOYPATH.
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=$HOME/public_html/
+    - rsync -a --exclude='.git' --exclude='.gitignore' --exclude='.cpanel.yml' --exclude='CLAUDE.md' --exclude='DEPLOY.md' ./ $DEPLOYPATH
