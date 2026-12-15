@@ -8,7 +8,8 @@
  * timing out. Rules: see rank_engine.php (also used by MLMData::calculateUserRank()).
  */
 
-session_start();
+require_once __DIR__ . '/../include/boot.php';
+if (session_status() === PHP_SESSION_NONE) { session_start(); }
 require_once '../include/config.php';
 require_once '../../users/config/config.php';
 require_once '../../users/config/rank_engine.php';

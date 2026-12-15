@@ -42,6 +42,9 @@ to the **Feature log** whenever a feature is added or changed.
 - Page pattern: `include 'header.php'`, then `<div class="wrapper">` + `include 'sidebar.php'` + `content-page`,
   scripts `assets/js/vendor.min.js`, DataTables, `assets/js/app.min.js`, `include 'footer.php'`.
 - New admin pages must also be linked in `super/sidebar.php`.
+- **Every admin page must load `super/include/boot.php` first** (header.php, require_auth.php and auth.php already do).
+  It starts output buffering and the session. Live cPanel has `output_buffering` off, so without it redirects fail (blank page)
+  and the session never starts. Pages that start with raw HTML begin with `<?php require_once __DIR__ . '/include/boot.php'; ?>`.
 
 ## Database notes
 
@@ -101,6 +104,12 @@ Other details:
 ---
 
 ## Feature log
+
+### Fix: blank admin page after login on live (Dec 2026)
+- Cause: admin pages printed HTML (header.php, or `<!DOCTYPE` before `<?php`) before `header('Location')` and `session_start()`.
+  Local WAMP hides this with `output_buffering = 4096`; live cPanel doesn't buffer, so the login redirect failed (blank page) and the session never started.
+- Fix: `super/include/boot.php` (ob_start + session_start), loaded first by every admin page. All `session_start()` calls are now guarded.
+- Tested with a PHP server run with `-d output_buffering=0`: login → dashboard, renewals and purchases all work.
 
 ### New leg rules for ranks (Dec 2026)
 - Legs now include the direct child itself, any depth below them, and **inactive** members.

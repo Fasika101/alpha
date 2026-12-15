@@ -1,6 +1,4 @@
-<?php
-
-?>
+<?php require_once __DIR__ . '/include/boot.php'; ?>
 <!DOCTYPE html> 
 <html lang="en-US" class="scheme_original">
 
