@@ -234,122 +234,14 @@ try {
     $downlineRanks = [];
 }
 
-// ── Leg Rank Detail ────────────────────────────────────────────────────────
-// Get direct legs (position_id children)
-$directLegsStmt = $db->prepare("
-    SELECT u.id, u.username, up.first_name, up.last_name,
-           IFNULL(p.total_points, 0) AS points
-    FROM users u
-    LEFT JOIN user_profiles up ON u.id = up.user_id
-    LEFT JOIN points p ON u.id = p.user_id
-    WHERE u.position_id = ? AND u.status = 'active'
-    ORDER BY u.id ASC
-");
-$directLegsStmt->execute([$currentUser['id']]);
-$directLegs = $directLegsStmt->fetchAll(PDO::FETCH_ASSOC);
-
-// BFS to find max rank in a leg's entire downline (depth-limited, no recursion)
-function getMaxRankInLegDownline($db, $rootUserId) {
-    $maxRank  = 'No Rank';
-    $maxLevel = 0;
-    $queue    = [$rootUserId];
-    $visited  = [];
-    $depth    = 0;
-    $maxDepth = 10;
-
-    while (!empty($queue) && $depth < $maxDepth) {
-        $nextQueue = [];
-        $ids = implode(',', array_map('intval', $queue));
-        // Batch-fetch ranks for current level (with rank_title fallback for orphaned rank_ids)
-        try {
-            $rankRows = $db->query("
-                SELECT ur.user_id,
-                       COALESCE(mr.rank_name, ur.rank_title) AS rank_name,
-                       COALESCE(mr.rank_level, 0) AS rank_level
-                FROM user_ranks ur
-                LEFT JOIN mlm_ranks mr ON ur.rank_id = mr.id
-                WHERE ur.user_id IN ($ids)
-                  AND COALESCE(mr.rank_name, ur.rank_title) IS NOT NULL
-                  AND COALESCE(mr.rank_name, ur.rank_title) != 'No Rank'
-            ")->fetchAll(PDO::FETCH_ASSOC);
-            // rank_level fallback: map title to level if JOIN gave 0
-            $rankLevelMap = [
-                'No Rank'=>0,'Entry Level'=>1,'Distributor'=>2,'Regional Director'=>3,
-                'National Director'=>4,'International Director'=>5,'Global Ambassador'=>6,
-                'Royal Crown Diamond'=>7,'Presidential Ambassador'=>8,
-            ];
-            foreach ($rankRows as $r) {
-                $lvl = (int)$r['rank_level'];
-                if ($lvl === 0 && isset($rankLevelMap[$r['rank_name']])) {
-                    $lvl = $rankLevelMap[$r['rank_name']];
-                }
-                if ($lvl > $maxLevel) {
-                    $maxLevel = $lvl;
-                    $maxRank  = $r['rank_name'];
-                }
-            }
-        } catch (Exception $e) { /* ignore */ }
-
-        // Batch-fetch children
-        foreach ($queue as $uid) {
-            if (in_array($uid, $visited)) continue;
-            $visited[] = $uid;
-        }
-        try {
-            $childRows = $db->query("
-                SELECT id FROM users
-                WHERE position_id IN ($ids) AND status = 'active'
-                  AND id NOT IN (" . (empty($visited) ? '0' : implode(',', array_map('intval', $visited))) . ")
-            ")->fetchAll(PDO::FETCH_ASSOC);
-            foreach ($childRows as $cr) {
-                $nextQueue[] = (int)$cr['id'];
-            }
-        } catch (Exception $e) { /* ignore */ }
-
-        $queue = array_unique($nextQueue);
-        $depth++;
-    }
-    return ['rank' => $maxRank, 'level' => $maxLevel];
-}
-
-// What rank must each leg contain for the user to advance?
-$legRequiredRankMap = [
-    'Distributor'            => null,          // points-based, no rank check
-    'Regional Director'      => 'Distributor',
-    'National Director'      => 'Regional Director',
-    'International Director' => 'National Director',
-    'Global Ambassador'      => 'International Director',
-    'Royal Crown Diamond'    => 'Global Ambassador',
-    'Presidential Ambassador'=> 'Royal Crown Diamond',
-];
-$nextRankForDetail   = $userRank['next_rank'] ?? null;
-$legRequiredRank     = $nextRankForDetail ? ($legRequiredRankMap[$nextRankForDetail] ?? null) : null;
-$legRequiredLevel    = ($legRequiredRank && isset($rankLevels[$legRequiredRank])) ? $rankLevels[$legRequiredRank] : 0;
-
-// Build per-leg data
-$legDetail   = [];
-$passedCount = 0;
-foreach ($directLegs as $leg) {
-    $maxRankResult = getMaxRankInLegDownline($db, (int)$leg['id']);
-    $passed = false;
-    if ($legRequiredRank !== null) {
-        $passed = ($maxRankResult['level'] >= $legRequiredLevel);
-    }
-    if ($passed) $passedCount++;
-    $legDetail[] = [
-        'id'        => $leg['id'],
-        'username'  => $leg['username'],
-        'name'      => trim(($leg['first_name'] ?? '') . ' ' . ($leg['last_name'] ?? '')),
-        'points'    => $leg['points'],
-        'max_rank'  => $maxRankResult['rank'],
-        'max_level' => $maxRankResult['level'],
-        'passed'    => $passed,
-    ];
-}
-$requiredLegCount = 4; // always 4 legs required for all ranks
-$rankDetailFailed = ($legRequiredRank !== null && $passedCount < $requiredLegCount);
-$rankDetailPassed = ($legRequiredRank !== null && $passedCount >= $requiredLegCount);
-// ── End Leg Rank Detail ────────────────────────────────────────────────────
+// ── Requirements for the next rank ─────────────────────────────────────────
+// Same rules as Super Admin rank processing (config/rank_engine.php): personal points,
+// exactly 4 direct legs, and what each leg must contain (inactive members count).
+require_once __DIR__ . '/config/rank_engine.php';
+$nextReq = rankEngineProgress($db, $currentUser['id'], isset($rankLevels[$userRank['rank']]) ? $userRank['rank'] : null);
+$nextRankForDetail = $nextReq['next'];
+$legRuleItem = null;
+foreach ($nextReq['items'] as $it) { if ($it['key'] === 'leg_rule') $legRuleItem = $it; }
 
 // Same rank source as dashboard.php and profile.php — snapshot BEFORE header/navbar
 // (navbar.php overwrites $userRank with a string for the top bar)
@@ -358,7 +250,7 @@ if (isset($rankTitleToRank[$displayRank])) {
     $displayRank = $rankTitleToRank[$displayRank];
 }
 $displayRankLevel = (int)($profile['rank_level'] ?? ($rankLevels[$displayRank] ?? ($userRank['level'] ?? 0)));
-$displayNextRank = !empty($nextRank['rank_name']) ? $nextRank['rank_name'] : ($nextRankForDetail ?? null);
+$displayNextRank = $nextRankForDetail;
 
 $pageTitle = 'Ranking';
 $currentPage = 'ranking';
@@ -484,104 +376,122 @@ function getRankName($rank) {
         </div>
     </div>
 
+    <!-- Requirements for the next rank (same rules as rank processing: config/rank_engine.php) -->
+    <?php if ($nextReq['next'] === null): ?>
+    <div style="background: #ecfdf5; padding: 1.25rem 1.5rem; color: #065f46; font-weight: 600;">
+        <i class="bi bi-trophy-fill"></i> You have reached the highest rank. Congratulations!
+    </div>
+    <?php else: ?>
+    <div style="padding: 1.25rem 1.5rem; border-bottom: 1px solid #e5e7eb;">
+        <div style="font-weight: 700; color: #111827; margin-bottom: .25rem;">
+            <i class="bi bi-list-check" style="color: #B8860B;"></i>
+            Requirements for <span style="color: <?php echo getRankColor($nextReq['next']); ?>;"><?php echo htmlspecialchars($nextReq['next']); ?></span>
+        </div>
+        <div style="font-size: .8rem; color: #6b7280; margin-bottom: 1rem;">
+            <?php if ($nextReq['next_level'] >= 2): ?>
+                You need <strong>all</strong> of these: your own personal points <strong>and</strong> 4 qualifying legs.
+            <?php else: ?>
+                Buy any package to get your first rank.
+            <?php endif; ?>
+        </div>
+
+        <?php foreach ($nextReq['items'] as $item): ?>
+        <div style="display: flex; gap: .75rem; align-items: flex-start; padding: .65rem 0; border-top: 1px dashed #e5e7eb;">
+            <i class="bi <?php echo $item['met'] ? 'bi-check-circle-fill' : 'bi-x-circle-fill'; ?>"
+               style="font-size: 1.2rem; color: <?php echo $item['met'] ? '#10b981' : '#ef4444'; ?>; margin-top: 1px;"></i>
+            <div style="flex: 1;">
+                <div style="font-weight: 600; color: #111827; font-size: .9rem;">
+                    <?php echo htmlspecialchars($item['label']); ?>
+                    <?php if ($item['key'] === 'points'): ?>
+                        <span style="font-weight: 400; color: #6b7280;">(<?php echo number_format($item['need']); ?> required)</span>
+                    <?php endif; ?>
+                </div>
+                <div style="font-size: .8rem; color: <?php echo $item['met'] ? '#065f46' : '#991b1b'; ?>;">
+                    <?php echo htmlspecialchars($item['detail']); ?>
+                </div>
+                <?php if ($item['key'] === 'points'): $pct = min(100, $item['need'] > 0 ? $item['have'] / $item['need'] * 100 : 100); ?>
+                <div style="margin-top: .4rem;">
+                    <div style="height: 8px; background: #f3f4f6; border-radius: 6px; overflow: hidden;">
+                        <div style="height: 100%; width: <?php echo round($pct, 1); ?>%; background: linear-gradient(90deg, #FFD700, #B8860B);"></div>
+                    </div>
+                    <div style="font-size: .75rem; color: #6b7280; margin-top: .2rem;">
+                        <?php echo number_format($item['have'], 2); ?> / <?php echo number_format($item['need']); ?> points
+                    </div>
+                </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endforeach; ?>
+    </div>
+
+    <?php if ($nextReq['next_level'] >= 2): ?>
     <!-- Rank Detail (per leg) -->
-    <?php if (!empty($legDetail)): ?>
     <div style="background: #fffbeb; border-bottom: 1px solid #fde68a; padding: 1rem 1.5rem;">
-        <div style="font-weight: 700; color: #92400e; margin-bottom: .75rem; font-size: .9rem;">
-            <i class="bi bi-diagram-3"></i> #RANK DETAIL:
+        <div style="font-weight: 700; color: #92400e; margin-bottom: .25rem; font-size: .9rem;">
+            <i class="bi bi-diagram-3"></i> #RANK DETAIL: YOUR LEGS
+        </div>
+        <div style="font-size: .78rem; color: #92400e; margin-bottom: .6rem;">
+            <?php if ($legRuleItem && $legRuleItem['rule'] === 'points'): ?>
+                Each leg needs someone (your direct downline or anyone below them) with at least 200 points.
+            <?php elseif ($legRuleItem): ?>
+                Each leg needs a <strong><?php echo htmlspecialchars($legRuleItem['need_rank']); ?></strong> or higher rank
+                (your direct downline or anyone below them).
+            <?php endif; ?>
         </div>
         <div style="border-top: 1px dashed #d97706; margin-bottom: .75rem;"></div>
-        <?php foreach ($legDetail as $leg): ?>
-        <div style="display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; font-size: .88rem;">
-            <span style="color: #b45309; font-weight: 700;">→</span>
+        <?php if (empty($nextReq['legs'])): ?>
+            <div style="color: #92400e; font-size: .88rem;">No direct downlines yet. Build your team to advance.</div>
+        <?php endif; ?>
+        <?php foreach ($nextReq['legs'] as $i => $leg): ?>
+        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; font-size: .88rem;">
+            <span style="color: #b45309; font-weight: 700;">LEG <?php echo $i + 1; ?> →</span>
             <span style="color: #374151;">
-                DOWNLINE:
                 <strong style="color: #111827;"><?php echo htmlspecialchars($leg['username']); ?></strong>
                 <?php if (!empty($leg['name'])): ?>
                     <span style="color: #6b7280; font-size: .8rem;">(<?php echo htmlspecialchars($leg['name']); ?>)</span>
                 <?php endif; ?>
-            </span>
-            <span style="color: #6b7280;">— MAXIMUM RANK FOUND is :</span>
-            <span style="font-weight: 700; color: <?php echo getRankColor($leg['max_rank']); ?>;">
-                <?php echo htmlspecialchars(strtoupper($leg['max_rank'])); ?>
-            </span>
-            <?php if ($legRequiredRank !== null): ?>
-                <?php if ($leg['passed']): ?>
-                    <span style="margin-left: auto; background: #d1fae5; color: #065f46; border-radius: 12px; padding: 1px 8px; font-size: .75rem; font-weight: 600;">✓ PASS</span>
-                <?php else: ?>
-                    <span style="margin-left: auto; background: #fee2e2; color: #991b1b; border-radius: 12px; padding: 1px 8px; font-size: .75rem; font-weight: 600;">✗ FAIL</span>
+                <?php if ($leg['status'] !== 'active'): ?>
+                    <span style="background: #e5e7eb; color: #374151; border-radius: 10px; padding: 0 6px; font-size: .7rem;">inactive</span>
                 <?php endif; ?>
+            </span>
+            <?php if ($legRuleItem && $legRuleItem['rule'] === 'points'): ?>
+                <span style="color: #6b7280;">— highest points in leg:</span>
+                <strong><?php echo number_format($leg['best_points'], 2); ?></strong>
+            <?php else: ?>
+                <span style="color: #6b7280;">— highest rank in leg:</span>
+                <span style="font-weight: 700; color: <?php echo getRankColor($leg['best_rank']); ?>;"><?php echo htmlspecialchars(strtoupper($leg['best_rank'])); ?></span>
+            <?php endif; ?>
+            <?php if ($leg['met']): ?>
+                <span style="margin-left: auto; background: #d1fae5; color: #065f46; border-radius: 12px; padding: 1px 8px; font-size: .75rem; font-weight: 600;">✓ PASS</span>
+            <?php else: ?>
+                <span style="margin-left: auto; background: #fee2e2; color: #991b1b; border-radius: 12px; padding: 1px 8px; font-size: .75rem; font-weight: 600;">✗ FAIL</span>
             <?php endif; ?>
         </div>
         <?php endforeach; ?>
     </div>
-    <?php elseif ($nextRankForDetail): ?>
-    <div style="background: #fffbeb; border-bottom: 1px solid #fde68a; padding: 1rem 1.5rem; color: #92400e; font-size: .88rem;">
-        <i class="bi bi-diagram-3"></i> No direct downlines yet. Build your team to advance.
-    </div>
     <?php endif; ?>
 
-    <!-- Passed Summary -->
-    <?php if ($rankDetailPassed || (!$rankDetailFailed && !empty($legDetail) && $legRequiredRank === null)): ?>
-    <div style="background: #eff6ff; border-bottom: 1px solid #bfdbfe; padding: .9rem 1.5rem;">
-        <div style="font-weight: 700; color: #1d4ed8; font-size: .88rem;">
-            <i class="bi bi-check-circle-fill text-primary"></i> PASSED SUMMARY
-        </div>
-        <?php if ($rankDetailPassed): ?>
-        <div style="color: #1e40af; font-size: .82rem; margin-top: .3rem;">
-            All <?php echo $passedCount; ?> of <?php echo $requiredLegCount; ?> required legs have a
-            <strong><?php echo $legRequiredRank; ?></strong> rank in their downline.
-            <?php if ($nextRankForDetail): ?>
-                You qualify for <strong><?php echo $nextRankForDetail; ?></strong>!
-            <?php endif; ?>
-        </div>
-        <?php endif; ?>
-    </div>
-    <?php elseif (!empty($legDetail)): ?>
-    <div style="background: #eff6ff; border-bottom: 1px solid #bfdbfe; padding: .9rem 1.5rem;">
+    <!-- Summary -->
+    <?php if ($nextReq['met']): ?>
+    <div style="background: #eff6ff; padding: .9rem 1.5rem;">
         <div style="font-weight: 700; color: #1d4ed8; font-size: .88rem;">
             <i class="bi bi-check-circle-fill text-primary"></i> PASSED SUMMARY
         </div>
         <div style="color: #1e40af; font-size: .82rem; margin-top: .3rem;">
-            <?php echo $passedCount; ?> of <?php echo count($legDetail); ?> legs pass the requirement.
+            You meet all requirements for <strong><?php echo htmlspecialchars($nextReq['next']); ?></strong>!
+            Your new rank will show after the next rank update.
         </div>
     </div>
-    <?php endif; ?>
-
-    <!-- Failed Summary -->
-    <?php if ($rankDetailFailed): ?>
+    <?php else: ?>
     <div style="background: #fef2f2; padding: .9rem 1.5rem;">
         <div style="font-weight: 700; color: #b91c1c; font-size: .88rem;">
-            <i class="bi bi-x-circle-fill text-danger"></i> FAILED SUMMARY:
+            <i class="bi bi-x-circle-fill text-danger"></i> STILL NEEDED FOR <?php echo htmlspecialchars(strtoupper($nextReq['next'])); ?>:
         </div>
-        <div style="color: #991b1b; font-size: .82rem; margin-top: .3rem;">
-            FAILED &rarr; Minimum Number of Legs For Specified Rank
-            (<?php echo $passedCount; ?>/<?php echo $requiredLegCount; ?> legs have
-            <strong><?php echo $legRequiredRank; ?></strong> rank in downline).
-        </div>
-    </div>
-    <?php elseif ($nextRankForDetail === 'Distributor' && !empty($directLegs)): ?>
-    <?php
-        // Points-based check for Distributor
-        $qualifiedLegsForDistributor = count(array_filter($directLegs, fn($l) => (float)$l['points'] >= 200));
-        $totalLegPoints = array_sum(array_column($directLegs, 'points')) + $userTotalPoints;
-        $distributorFailed = ($totalLegPoints < 5000 || $qualifiedLegsForDistributor < 4 || count($directLegs) != 4);
-    ?>
-    <?php if ($distributorFailed): ?>
-    <div style="background: #fef2f2; padding: .9rem 1.5rem;">
-        <div style="font-weight: 700; color: #b91c1c; font-size: .88rem;">
-            <i class="bi bi-x-circle-fill text-danger"></i> FAILED SUMMARY:
-        </div>
-        <div style="color: #991b1b; font-size: .82rem; margin-top: .3rem;">
-            FAILED &rarr;
-            <?php if (count($directLegs) != 4): ?>
-                Need exactly 4 direct legs (currently <?php echo count($directLegs); ?>).
-            <?php elseif ($qualifiedLegsForDistributor < 4): ?>
-                Only <?php echo $qualifiedLegsForDistributor; ?>/4 legs have &ge; 200 points.
-            <?php else: ?>
-                Combined points <?php echo number_format($totalLegPoints, 1); ?> &lt; 5,000 required.
-            <?php endif; ?>
-        </div>
+        <ul style="color: #991b1b; font-size: .82rem; margin: .3rem 0 0; padding-left: 1.2rem;">
+            <?php foreach ($nextReq['items'] as $item): if ($item['met']) continue; ?>
+                <li><strong><?php echo htmlspecialchars($item['label']); ?>:</strong> <?php echo htmlspecialchars($item['detail']); ?></li>
+            <?php endforeach; ?>
+        </ul>
     </div>
     <?php endif; ?>
     <?php endif; ?>

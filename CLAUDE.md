@@ -100,10 +100,20 @@ Other details:
 - `MLMData::calculateUserRank()` in `users/config/mlm_data.php` also calls the engine (cached per request),
   so member pages (`ranking.php`, `getRankDetails()`) follow the same rules.
 - Dashboards show the saved rank (`getUserRank()` reads `user_ranks`), so run Rank Processing after rule changes.
+- `rankEngineProgress($db, $userId, $currentRank)` builds the **requirements checklist** for the next rank
+  (package, personal points, 4 legs, per-leg check). `users/ranking.php` shows it. Thresholds are constants
+  `RANK_ENGINE_MIN_POINTS` (5,000) and `RANK_ENGINE_LEG_POINTS` (200).
 
 ---
 
 ## Feature log
+
+### Profile phone + ranking requirements (Dec 2026)
+- **Phone not saving:** it did save, but `MLMData::getDashboardData()` didn't select `up.phone`, so the profile page showed it empty.
+  The query now includes the phone. `setup_action.php` also validates the phone (max 20 chars, the column size), and the input has `maxlength="20"`.
+- **Ranking page:** replaced its own outdated leg logic with `rankEngineProgress()`. It shows a checklist for the next rank:
+  personal points (5,000, with a progress bar and how many are missing), exactly 4 legs, and the per-leg check
+  (200 points for Distributor, previous rank or higher for the ranks above). It also has a "still needed" summary, and inactive legs are shown.
 
 ### Fix: blank admin page after login on live (Dec 2026)
 - Cause: admin pages printed HTML (header.php, or `<!DOCTYPE` before `<?php`) before `header('Location')` and `session_start()`.

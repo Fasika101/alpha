@@ -302,7 +302,7 @@ include 'includes/header.php';
                     </div>
                     <div class="form-group">
                         <label>Phone</label>
-                        <input type="tel" name="phone" id="phone" value="<?php echo htmlspecialchars($profile['phone'] ?? ''); ?>">
+                        <input type="tel" name="phone" id="phone" maxlength="20" value="<?php echo htmlspecialchars($profile['phone'] ?? ''); ?>">
                     </div>
                     <div class="form-group">
                         <label>Profile Photo</label>

@@ -154,7 +154,13 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Invalid email format']);
                 exit;
             }
-            
+
+            // Phone: digits, spaces, + - ( ) only; the column holds 20 characters
+            if ($phone !== '' && (strlen($phone) > 20 || !preg_match('/^[0-9+\-\s()]+$/', $phone))) {
+                echo json_encode(['success' => false, 'message' => 'Please enter a valid phone number (max 20 characters: digits, spaces, + and -).']);
+                exit;
+            }
+
             // Check if email is already taken by another user
             $checkStmt = $db->prepare("SELECT id FROM users WHERE email = ? AND id != ?");
             $checkStmt->execute([$email, $currentUser['id']]);

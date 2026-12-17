@@ -40,6 +40,8 @@ const RANK_ENGINE_LEVELS = [
     7 => 'Royal Crown Diamond',
     8 => 'Presidential Ambassador',
 ];
+const RANK_ENGINE_MIN_POINTS = 5000;   // personal points needed for Distributor and every rank above it
+const RANK_ENGINE_LEG_POINTS = 200;    // points someone in each leg needs for Distributor
 
 /** Make sure downline lookups (users.position_id) are indexed. */
 function rankEngineEnsureIndexes(PDO $db) {
@@ -51,9 +53,10 @@ function rankEngineEnsureIndexes(PDO $db) {
 
 /**
  * Compute ranks for all users (any status).
+ * @param array|null $tree if given, filled with the loaded tree (users, children, legBest, legPoints)
  * @return array userId => ['rank','level','points','save','legs','legs_qualified']
  */
-function rankEngineComputeAll(PDO $db) {
+function rankEngineComputeAll(PDO $db, &$tree = null) {
     // ---- Load everything once ----
     $users = []; // id => ['parent' => id|null, 'points' => float|null, 'has_package' => bool]
     $stmt = $db->query("SELECT u.id, u.position_id, p.total_points,
@@ -116,6 +119,7 @@ function rankEngineComputeAll(PDO $db) {
         $legBest[$id] = $best;
         $legPoints[$id] = $pts;
     }
+    $tree = ['users' => $users, 'children' => $children, 'legBest' => $legBest, 'legPoints' => $legPoints];
     return $result;
 }
 
@@ -129,12 +133,12 @@ function rankEngineDecide(array $user, array $kids, array $legBest, array $legPo
 
     if ($points === null) return $make(0, false);   // no row in `points`
     if (!$user['has_package']) return $make(0);
-    if ($points < 5000) return $make(1);
+    if ($points < RANK_ENGINE_MIN_POINTS) return $make(1);
 
     // Distributor: exactly 4 legs, each with someone (child or below) having >= 200 points
     $qualified = 0;
     foreach ($kids as $c) {
-        if (($legPoints[$c] ?? 0) >= 200) $qualified++;
+        if (($legPoints[$c] ?? 0) >= RANK_ENGINE_LEG_POINTS) $qualified++;
     }
     if (count($kids) !== 4 || $qualified < 4) return $make(1, true, $qualified);
 
@@ -149,6 +153,89 @@ function rankEngineDecide(array $user, array $kids, array $legBest, array $legPo
         $level++;
     }
     return $make(8, true, 4);
+}
+
+/**
+ * Requirement checklist for one user's next rank (used by users/ranking.php).
+ * Evaluated live with the same rules as rankEngineDecide().
+ *
+ * @param string|null $currentRank the rank the user is shown (saved rank); next = one level above it.
+ *                                  null = use the live calculated rank.
+ * @return array ['current','calculated','next','next_level','met','items' => [...], 'legs' => [...]]
+ *   items: ['key','label','met','have','need','detail']
+ *   legs:  ['id','username','name','status','points','best_rank','best_points','met']
+ */
+function rankEngineProgress(PDO $db, $userId, $currentRank = null) {
+    $tree = null;
+    $all = rankEngineComputeAll($db, $tree);
+    $userId = (int)$userId;
+    $calc = $all[$userId] ?? ['rank' => 'No Rank', 'level' => 0, 'points' => 0];
+    $levels = array_flip(RANK_ENGINE_LEVELS);
+    $curLevel = ($currentRank !== null && isset($levels[$currentRank])) ? $levels[$currentRank] : $calc['level'];
+    $nextLevel = $curLevel < 8 ? $curLevel + 1 : null;
+    $u = $tree['users'][$userId] ?? ['points' => null, 'has_package' => false];
+    $points = (float)($u['points'] ?? 0);
+    $kids = $tree['children'][$userId] ?? [];
+
+    $out = ['current' => RANK_ENGINE_LEVELS[$curLevel], 'calculated' => $calc['rank'], 'next' => null,
+            'next_level' => $nextLevel, 'met' => false, 'items' => [], 'legs' => []];
+    if ($nextLevel === null) return $out;
+    $out['next'] = RANK_ENGINE_LEVELS[$nextLevel];
+
+    $items = [];
+    $items[] = ['key' => 'package', 'label' => 'Buy a package', 'met' => (bool)$u['has_package'],
+                'have' => null, 'need' => null, 'detail' => $u['has_package'] ? 'Package purchased' : 'No package purchased yet'];
+
+    if ($nextLevel >= 2) {
+        $items[] = ['key' => 'points', 'label' => 'Personal points', 'met' => $points >= RANK_ENGINE_MIN_POINTS,
+                    'have' => $points, 'need' => RANK_ENGINE_MIN_POINTS,
+                    'detail' => $points >= RANK_ENGINE_MIN_POINTS ? 'You have enough personal points'
+                              : number_format(RANK_ENGINE_MIN_POINTS - $points, 2) . ' more points needed'];
+        $n = count($kids);
+        $items[] = ['key' => 'legs', 'label' => 'Exactly 4 direct legs', 'met' => $n === 4,
+                    'have' => $n, 'need' => 4,
+                    'detail' => $n === 4 ? 'You have 4 direct legs'
+                              : ($n < 4 ? (4 - $n) . ' more direct leg(s) needed'
+                                        : 'You have ' . $n . ' direct legs; exactly 4 are allowed')];
+
+        // Per-leg requirement: Distributor = points, higher ranks = rank
+        $legRule = $nextLevel === 2 ? 'points' : 'rank';
+        $needRankLevel = $nextLevel - 1;
+        $info = [];
+        if ($kids) {
+            $in = implode(',', array_map('intval', $kids));
+            foreach ($db->query("SELECT u.id, u.username, u.status, up.first_name, up.last_name
+                                 FROM users u LEFT JOIN user_profiles up ON up.user_id = u.id
+                                 WHERE u.id IN ($in)") as $r) {
+                $info[(int)$r['id']] = $r;
+            }
+        }
+        $legsMet = 0;
+        foreach ($kids as $c) {
+            $best = $tree['legBest'][$c] ?? 0;
+            $bestPts = $tree['legPoints'][$c] ?? 0;
+            $met = $legRule === 'points' ? $bestPts >= RANK_ENGINE_LEG_POINTS : $best >= $needRankLevel;
+            if ($met) $legsMet++;
+            $r = $info[$c] ?? [];
+            $out['legs'][] = [
+                'id' => $c, 'username' => $r['username'] ?? ('#' . $c),
+                'name' => trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
+                'status' => $r['status'] ?? '', 'points' => (float)($tree['users'][$c]['points'] ?? 0),
+                'best_rank' => RANK_ENGINE_LEVELS[$best], 'best_points' => (float)$bestPts, 'met' => $met,
+            ];
+        }
+        $items[] = ['key' => 'leg_rule',
+                    'label' => $legRule === 'points'
+                        ? 'Each leg has someone with ' . RANK_ENGINE_LEG_POINTS . '+ points'
+                        : 'Each leg has a ' . RANK_ENGINE_LEVELS[$needRankLevel] . ' or higher',
+                    'met' => $n === 4 && $legsMet === 4, 'have' => $legsMet, 'need' => 4,
+                    'detail' => $legsMet . ' of 4 legs qualify',
+                    'rule' => $legRule, 'need_rank' => $legRule === 'rank' ? RANK_ENGINE_LEVELS[$needRankLevel] : null];
+    }
+
+    $out['items'] = $items;
+    $out['met'] = !in_array(false, array_column($items, 'met'), true);
+    return $out;
 }
 
 /**

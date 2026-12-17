@@ -30,7 +30,7 @@ class MLMData {
             if ($hasCompletedPackage) {
                 // User has completed package - show actual rank
                 $stmt = $this->db->prepare("
-                    SELECT u.*, up.first_name, up.last_name, up.photo,
+                    SELECT u.*, up.first_name, up.last_name, up.phone, up.photo,
                            ur.rank_title, ur.points, ur.personal_volume, ur.group_volume, ur.recruit_count,
                            m.rank_name, m.rank_level, m.commission_rate,
                            w.balance, w.total_earned
@@ -44,7 +44,7 @@ class MLMData {
             } else {
                 // User hasn't completed package - show first rank (Bronze)
                 $stmt = $this->db->prepare("
-                    SELECT u.*, up.first_name, up.last_name, up.photo,
+                    SELECT u.*, up.first_name, up.last_name, up.phone, up.photo,
                            'Bronze' as rank_title, 0 as points, 0.00 as personal_volume, 0.00 as group_volume, 0 as recruit_count,
                            'Bronze' as rank_name, 1 as rank_level, 5.00 as commission_rate,
                            w.balance, w.total_earned
