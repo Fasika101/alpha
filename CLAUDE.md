@@ -108,6 +108,15 @@ Other details:
 
 ## Feature log
 
+### Profile uplines + subscription dates, unlimited genealogy (Dec 2026)
+- **Profile:** shows Position ID (`users.position_id`) and Referral ID (`users.referral_id`, else `sponsor_id`) with username and name.
+  Below "Member Since" it shows when the admin approved the renewal payment and the next expiry date (one year later).
+  Dates come from `renewalSubscriptionDates()` in `config/renewal.php`. No approved payment: "No yearly subscription paid yet".
+  The expiry date is **display only**: the login gate still works per **cycle**, not per member date.
+- **Genealogy:** no depth limit (each level loads when opened), "Direct Children" is now "Direct Downline", and "View Details"
+  opens a pop-up with rank, points, ID and downline counts. The rank shown is the saved one (`saved_rank` in
+  `api/get_user_details.php`), the same as the member sees. Before, the link opened the viewer's own profile.
+
 ### Profile phone + ranking requirements (Dec 2026)
 - **Phone not saving:** it did save, but `MLMData::getDashboardData()` didn't select `up.phone`, so the profile page showed it empty.
   The query now includes the phone. `setup_action.php` also validates the phone (max 20 chars, the column size), and the input has `maxlength="20"`.

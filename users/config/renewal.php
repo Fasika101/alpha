@@ -151,6 +151,24 @@ function renewalLatestRequest(PDO $db, $userId, $cycle) {
 }
 
 /**
+ * Dates of the member's yearly subscription, from their last approved payment (any cycle).
+ * Returns null when no payment was ever approved, otherwise
+ * ['verified_at' => admin approval, 'expires_at' => one year later, 'expired' => bool].
+ */
+function renewalSubscriptionDates(PDO $db, $userId) {
+    renewalEnsureTables($db);
+    $stmt = $db->prepare("SELECT reviewed_at FROM subscription_renewals
+                          WHERE user_id = ? AND status = 'approved' AND reviewed_at IS NOT NULL
+                          ORDER BY reviewed_at DESC LIMIT 1");
+    $stmt->execute([$userId]);
+    $verifiedAt = $stmt->fetchColumn();
+    if (!$verifiedAt) return null;
+
+    $expiresAt = date('Y-m-d', strtotime($verifiedAt . ' +1 year'));
+    return ['verified_at' => $verifiedAt, 'expires_at' => $expiresAt, 'expired' => $expiresAt < date('Y-m-d')];
+}
+
+/**
  * Full renewal status for a user.
  * Returns null when the user does not need to renew (not Platinum/Diamond,
  * feature disabled, admin, or already approved this cycle).

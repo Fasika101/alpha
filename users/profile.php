@@ -65,6 +65,26 @@ function countAllDownline($db, $userId) {
 
 $totalDownlineLegs = countAllDownline($db, $currentUser['id']);
 
+// Position (placement) and referral persons
+$stmt = $db->prepare("
+    SELECT pos.id AS position_id, pos.username AS position_username,
+           TRIM(CONCAT_WS(' ', posp.first_name, posp.last_name)) AS position_name,
+           ref.id AS referral_id, ref.username AS referral_username,
+           TRIM(CONCAT_WS(' ', refp.first_name, refp.last_name)) AS referral_name
+    FROM users u
+    LEFT JOIN users pos ON pos.id = u.position_id
+    LEFT JOIN user_profiles posp ON posp.user_id = pos.id
+    LEFT JOIN users ref ON ref.id = COALESCE(u.referral_id, u.sponsor_id)
+    LEFT JOIN user_profiles refp ON refp.user_id = ref.id
+    WHERE u.id = ?
+    LIMIT 1
+");
+$stmt->execute([$currentUser['id']]);
+$uplines = $stmt->fetch() ?: [];
+
+// Yearly subscription: date the admin approved the payment, and one year later
+$subscription = renewalSubscriptionDates($db, $currentUser['id']);
+
 $pageTitle = 'Profile';
 $currentPage = 'profile';
 include 'includes/header.php';
@@ -270,9 +290,59 @@ include 'includes/header.php';
                         <td style="font-size: 0.9rem;"><?php echo htmlspecialchars($profile['phone'] ?? 'Not set'); ?></td>
                     </tr>
                     <tr>
+                        <th style="font-size: 0.85rem;">Position ID</th>
+                        <td style="font-size: 0.9rem;">
+                            <?php if (!empty($uplines['position_id'])): ?>
+                                <strong><?php echo htmlspecialchars($uplines['position_username']); ?></strong>
+                                <small style="color: #6c757d;">(ID: <?php echo (int)$uplines['position_id']; ?>)</small>
+                                <?php if (!empty($uplines['position_name'])): ?>
+                                    <div style="font-size: 0.8rem; color: #6c757d;"><?php echo htmlspecialchars($uplines['position_name']); ?></div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <span style="color: #6c757d;">None</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th style="font-size: 0.85rem;">Referral ID</th>
+                        <td style="font-size: 0.9rem;">
+                            <?php if (!empty($uplines['referral_id'])): ?>
+                                <strong><?php echo htmlspecialchars($uplines['referral_username']); ?></strong>
+                                <small style="color: #6c757d;">(ID: <?php echo (int)$uplines['referral_id']; ?>)</small>
+                                <?php if (!empty($uplines['referral_name'])): ?>
+                                    <div style="font-size: 0.8rem; color: #6c757d;"><?php echo htmlspecialchars($uplines['referral_name']); ?></div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <span style="color: #6c757d;">None</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <tr>
                         <th style="font-size: 0.85rem;">Member Since</th>
                         <td style="font-size: 0.9rem;"><?php echo date('F d, Y', strtotime($profile['created_at'])); ?></td>
                     </tr>
+                    <?php if ($subscription): ?>
+                    <tr>
+                        <th style="font-size: 0.85rem;">Subscription Verified</th>
+                        <td style="font-size: 0.9rem;"><?php echo date('F d, Y', strtotime($subscription['verified_at'])); ?></td>
+                    </tr>
+                    <tr>
+                        <th style="font-size: 0.85rem;">Next Expiry Date</th>
+                        <td style="font-size: 0.9rem;">
+                            <?php echo date('F d, Y', strtotime($subscription['expires_at'])); ?>
+                            <?php if ($subscription['expired']): ?>
+                                <span class="badge bg-danger">Expired</span>
+                            <?php else: ?>
+                                <span class="badge bg-success">Active</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <?php else: ?>
+                    <tr>
+                        <th style="font-size: 0.85rem;">Next Expiry Date</th>
+                        <td style="font-size: 0.9rem; color: #6c757d;">No yearly subscription paid yet</td>
+                    </tr>
+                    <?php endif; ?>
                 </table>
             </div>
             

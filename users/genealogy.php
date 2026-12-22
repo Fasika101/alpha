@@ -258,7 +258,7 @@ include 'includes/header.php';
     }
     
     /* If only one child, adjust horizontal line */
-    .children-container:has(.tree-node:only-child)::before {
+    .children-container:has(> .tree-node:only-child)::before {
         left: 50%;
         right: auto;
         width: 2px;
@@ -266,8 +266,27 @@ include 'includes/header.php';
         transform: translateX(-50%);
     }
     
-    .children-container:has(.tree-node:only-child) .tree-node::before {
+    .children-container > .tree-node:only-child::before {
         display: none;
+    }
+    
+    .branch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+    
+    .member-stat {
+        background: #fff9e6;
+        border: 1px solid #FFD700;
+        border-radius: 8px;
+        padding: 0.75rem 0.5rem;
+        height: 100%;
+    }
+    
+    .member-stat small {
+        display: block;
+        color: #856404;
     }
     
     .loading {
@@ -408,12 +427,12 @@ include 'includes/header.php';
         </div>
         <div class="stat-card">
             <h3><?php echo number_format($directChildren); ?></h3>
-            <p>Direct Children</p>
+            <p>Direct Downline</p>
         </div>
     </div>
     
     <div class="info-note">
-        <strong>Note:</strong> Maximum of 4 Level of Tree is displayed. Click on a username to expand and view their downlines.
+        <strong>Note:</strong> Click on a username to open or close their direct downline. You can go down as many levels as you like. Click <strong>View Details</strong> to see a member's rank and points.
     </div>
     
     <div class="tree-area" id="treeArea">
@@ -423,247 +442,171 @@ include 'includes/header.php';
     </div>
 </div>
 
+<!-- Member details pop-up -->
+<div class="modal fade" id="memberModal" tabindex="-1" aria-labelledby="memberModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 15px; overflow: hidden;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #FFD700 0%, #B8860B 100%); color: white; border-bottom: none;">
+                <h5 class="modal-title" id="memberModalLabel"><i class="bi bi-person-circle"></i> Member Details</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="memberModalBody"></div>
+        </div>
+    </div>
+</div>
+
 <?php include 'includes/footer.php'; ?>
 
 <script>
-let currentRootUserId = <?php echo $currentUser['id']; ?>;
-let expandedNodes = new Set();
+const rootUserId = <?php echo (int)$currentUser['id']; ?>;
 
-// Initial tree load
-document.addEventListener('DOMContentLoaded', function() {
-    loadTree(currentRootUserId);
-});
+document.addEventListener('DOMContentLoaded', loadTree);
 
-function loadTree(userId, appendTo = null) {
-    const container = appendTo || document.getElementById('treeWrapper');
-    
-    if (!appendTo) {
-        container.innerHTML = '<div class="loading">Loading tree...</div>';
-        expandedNodes.clear();
-    }
-    
-    // First, get root user info
-    fetch(`api/get_user_info.php?user_id=${userId}`)
-        .then(response => response.json())
-        .then(userData => {
-            if (!userData.success) {
-                container.innerHTML = '<div class="loading">Error loading user</div>';
-                return;
-            }
-            
-            if (!appendTo) {
-                container.innerHTML = '';
-                // Render root user
-                const rootNode = document.createElement('div');
-                rootNode.className = 'tree-node';
-                rootNode.id = `node-${userId}`;
-                
-                const userCard = document.createElement('div');
-                userCard.className = 'user-card';
-                userCard.onclick = function(e) {
-                    if (e.target.closest('.view-details-link')) return;
-                    toggleNode(userId, userCard);
-                };
-                
-                const viewDetailsLink = document.createElement('a');
-                viewDetailsLink.href = `profile.php?user_id=${userId}`;
-                viewDetailsLink.className = 'view-details-link';
-                viewDetailsLink.textContent = 'View Details';
-                
-                const userIcon = document.createElement('div');
-                userIcon.className = 'user-icon';
-                userIcon.textContent = (userData.user.name || 'U').charAt(0).toUpperCase();
-                
-                const usernameDiv = document.createElement('div');
-                usernameDiv.className = 'username';
-                usernameDiv.textContent = userData.user.username;
-                
-                userCard.appendChild(viewDetailsLink);
-                userCard.appendChild(userIcon);
-                userCard.appendChild(usernameDiv);
-                
-                rootNode.appendChild(userCard);
-                container.appendChild(rootNode);
-            }
-            
-            // Then load downlines for root user (show first level initially)
-            if (!appendTo) {
-                return fetch(`api/get_downlines.php?user_id=${userId}`)
-                    .then(response => response.json())
-                    .then(data => {
-                        if (data.success && data.downlines && data.downlines.length > 0) {
-                            const connector = document.createElement('div');
-                            connector.className = 'connector-vertical';
-                            
-                            const childrenContainer = document.createElement('div');
-                            childrenContainer.className = 'children-container';
-                            childrenContainer.id = `children-${userId}`;
-                            
-                            data.downlines.forEach(downline => {
-                                renderUserNode(downline.id, childrenContainer, false, downline);
-                            });
-                            
-                            const rootNode = document.getElementById(`node-${userId}`);
-                            if (rootNode) {
-                                rootNode.appendChild(connector);
-                                rootNode.appendChild(childrenContainer);
-                            }
-                        }
-                    });
-            }
+function fetchJson(url) {
+    return fetch(url).then(response => response.json()).then(data => {
+        if (!data.success) throw new Error(data.error || 'Request failed');
+        return data;
+    });
+}
+
+// Show the logged-in member with their direct downline already open
+function loadTree() {
+    const wrapper = document.getElementById('treeWrapper');
+    wrapper.innerHTML = '<div class="loading">Loading tree...</div>';
+
+    fetchJson(`api/get_user_info.php?user_id=${rootUserId}`)
+        .then(data => {
+            wrapper.innerHTML = '';
+            const node = createNode(data.user);
+            wrapper.appendChild(node);
+            toggleNode(node);
         })
         .catch(error => {
-            console.error('Error:', error);
-            if (!appendTo) {
-                container.innerHTML = '<div class="loading">Error loading tree</div>';
-            }
+            console.error('Error loading tree:', error);
+            wrapper.innerHTML = '<div class="loading">Error loading tree</div>';
         });
 }
 
-function renderUserNode(userId, container, isRoot = false, userData = null) {
-    // If userData is provided, use it directly
-    if (userData) {
-        createNodeElement(userData, container, isRoot, userId);
+function createNode(user) {
+    const node = document.createElement('div');
+    node.className = 'tree-node';
+    node.dataset.userId = user.id;
+
+    const card = document.createElement('div');
+    card.className = 'user-card';
+    card.addEventListener('click', () => toggleNode(node));
+
+    const details = document.createElement('a');
+    details.href = '#';
+    details.className = 'view-details-link';
+    details.textContent = 'View Details';
+    details.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        showMemberDetails(user.id);
+    });
+
+    const icon = document.createElement('div');
+    icon.className = 'user-icon';
+    icon.textContent = (user.name || 'U').charAt(0).toUpperCase();
+
+    const username = document.createElement('div');
+    username.className = 'username';
+    username.textContent = user.username || 'N/A';
+
+    card.append(details, icon, username);
+    node.appendChild(card);
+    return node;
+}
+
+// Open or close a member's direct downline. Works at any depth: each level loads when it is opened.
+function toggleNode(node) {
+    const card = node.querySelector(':scope > .user-card');
+    const openBranch = node.querySelector(':scope > .branch');
+
+    if (openBranch) {
+        keepInPlace(card, () => openBranch.remove());
+        card.classList.remove('expanded');
         return;
     }
-    
-    // Otherwise fetch user details
-    fetch(`api/get_user_info.php?user_id=${userId}`)
-        .then(response => response.json())
+
+    card.classList.add('expanded');
+    const branch = document.createElement('div');
+    branch.className = 'branch';
+    branch.innerHTML = '<div class="loading">Loading...</div>';
+    node.appendChild(branch);
+
+    fetchJson(`api/get_downlines.php?user_id=${node.dataset.userId}`)
         .then(data => {
-            if (data.success) {
-                createNodeElement(data.user, container, isRoot, userId);
+            if (data.downlines.length === 0) {
+                branch.innerHTML = '<div class="no-downlines">No downlines</div>';
+                return;
             }
+            const children = document.createElement('div');
+            children.className = 'children-container';
+            data.downlines.forEach(downline => children.appendChild(createNode(downline)));
+
+            const connector = document.createElement('div');
+            connector.className = 'connector-vertical';
+            keepInPlace(card, () => branch.replaceChildren(connector, children));
         })
         .catch(error => {
-            console.error('Error fetching user:', error);
+            console.error('Error loading downline:', error);
+            branch.innerHTML = '<div class="no-downlines">Could not load. Click again to retry.</div>';
         });
 }
 
-function createNodeElement(userData, container, isRoot, userId = null) {
-    const userIdToUse = userId || userData.id;
-    const username = userData.username || 'N/A';
-    const name = userData.name || 'N/A';
-    const firstLetter = name.charAt(0).toUpperCase();
-    
-    const nodeDiv = document.createElement('div');
-    nodeDiv.className = 'tree-node';
-    nodeDiv.id = `node-${userIdToUse}`;
-    
-    const userCard = document.createElement('div');
-    userCard.className = 'user-card';
-    userCard.onclick = function(e) {
-        if (e.target.closest('.view-details-link')) return;
-        toggleNode(userIdToUse, userCard);
-    };
-    
-    const viewDetailsLink = document.createElement('a');
-    viewDetailsLink.href = `profile.php?user_id=${userIdToUse}`;
-    viewDetailsLink.className = 'view-details-link';
-    viewDetailsLink.textContent = 'View Details';
-    
-    const userIcon = document.createElement('div');
-    userIcon.className = 'user-icon';
-    userIcon.textContent = firstLetter;
-    
-    const usernameDiv = document.createElement('div');
-    usernameDiv.className = 'username';
-    usernameDiv.textContent = username;
-    
-    userCard.appendChild(viewDetailsLink);
-    userCard.appendChild(userIcon);
-    userCard.appendChild(usernameDiv);
-    
-    nodeDiv.appendChild(userCard);
-    container.appendChild(nodeDiv);
+// Wide branches re-center the tree; scroll so the clicked member stays where it was
+function keepInPlace(card, change) {
+    const treeArea = document.getElementById('treeArea');
+    const before = card.getBoundingClientRect().left;
+    change();
+    treeArea.scrollBy({ left: card.getBoundingClientRect().left - before, behavior: 'instant' });
 }
 
-function toggleNode(userId, userCard) {
-    const nodeId = `node-${userId}`;
-    const nodeElement = document.getElementById(nodeId);
-    const childrenId = `children-${userId}`;
-    const existingChildren = document.getElementById(childrenId);
-    
-    if (expandedNodes.has(userId)) {
-        // Collapse
-        if (existingChildren) {
-            existingChildren.remove();
-        }
-        expandedNodes.delete(userId);
-        userCard.classList.remove('expanded');
-    } else {
-        // Expand - check level depth
-        const level = getNodeLevel(nodeElement);
-        if (level >= 4) {
-            alert('Maximum tree depth (4 levels) reached');
-            return;
-        }
-        
-        userCard.classList.add('expanded');
-        expandedNodes.add(userId);
-        
-        // Check if children already loaded
-        if (!existingChildren) {
-            const loadingDiv = document.createElement('div');
-            loadingDiv.className = 'loading';
-            loadingDiv.textContent = 'Loading...';
-            loadingDiv.id = `loading-${userId}`;
-            
-            const connector = document.createElement('div');
-            connector.className = 'connector-vertical';
-            
-            nodeElement.appendChild(connector);
-            nodeElement.appendChild(loadingDiv);
-            
-            // Load children
-            fetch(`api/get_downlines.php?user_id=${userId}`)
-                .then(response => response.json())
-                .then(data => {
-                    const loadingEl = document.getElementById(`loading-${userId}`);
-                    if (loadingEl) loadingEl.remove();
-                    
-                    if (data.success && data.downlines && data.downlines.length > 0) {
-                        const connector = document.createElement('div');
-                        connector.className = 'connector-vertical';
-                        
-                        const childrenContainer = document.createElement('div');
-                        childrenContainer.className = 'children-container';
-                        childrenContainer.id = childrenId;
-                        
-                        data.downlines.forEach(downline => {
-                            renderUserNode(downline.id, childrenContainer, false, downline);
-                        });
-                        
-                        nodeElement.appendChild(connector);
-                        nodeElement.appendChild(childrenContainer);
-                    } else {
-                        const noDownlines = document.createElement('div');
-                        noDownlines.className = 'no-downlines';
-                        noDownlines.textContent = 'No downlines';
-                        nodeElement.appendChild(noDownlines);
-                    }
-                })
-                .catch(error => {
-                    console.error('Error loading children:', error);
-                    const loadingEl = document.getElementById(`loading-${userId}`);
-                    if (loadingEl) loadingEl.remove();
-                });
-        }
-    }
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
 }
 
-function getNodeLevel(nodeElement) {
-    let level = 0;
-    let parent = nodeElement.parentElement;
-    while (parent && parent.id !== 'treeWrapper') {
-        if (parent.classList.contains('children-container')) {
-            level++;
-        }
-        parent = parent.parentElement;
-    }
-    return level;
-}
+let detailsRequest = 0;
 
+function showMemberDetails(userId) {
+    const body = document.getElementById('memberModalBody');
+    const request = ++detailsRequest; // ignore a slow answer for a member opened earlier
+    body.innerHTML = '<div class="loading">Loading...</div>';
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('memberModal')).show();
+
+    fetchJson(`api/get_user_details.php?user_id=${encodeURIComponent(userId)}`)
+        .then(({ user }) => {
+            if (request !== detailsRequest) return;
+            const row = (label, value) => `<tr><th style="width: 45%;">${label}</th><td>${value}</td></tr>`;
+            body.innerHTML = `
+                <div class="text-center mb-3">
+                    <div style="font-size: 1.1rem; font-weight: 600;">${escapeHtml(user.name)}</div>
+                    <div class="text-muted">@${escapeHtml(user.username)}</div>
+                </div>
+                <div class="row g-2 mb-3 text-center">
+                    <div class="col-6"><div class="member-stat">
+                        <small>Rank</small><strong>${escapeHtml(user.saved_rank)}</strong>
+                    </div></div>
+                    <div class="col-6"><div class="member-stat">
+                        <small>Points</small><strong>${Number(user.points).toLocaleString('en-US', { maximumFractionDigits: 2 })}</strong>
+                    </div></div>
+                </div>
+                <table class="table table-sm mb-0">
+                    ${row('User ID', Number(user.id))}
+                    ${row('Direct Downline', Number(user.direct_nodes).toLocaleString('en-US'))}
+                    ${row('Total Downlines', Number(user.downlines).toLocaleString('en-US'))}
+                </table>`;
+        })
+        .catch(error => {
+            if (request !== detailsRequest) return;
+            console.error('Error loading member details:', error);
+            body.innerHTML = '<div class="text-center text-danger p-3">Could not load the details. Please try again.</div>';
+        });
+}
 
 // Mobile touch support for tree area - improved for better scrolling
 (function() {

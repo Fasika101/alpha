@@ -115,6 +115,8 @@ try {
         'username' => $user['username'],
         'name' => trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? '')) ?: 'N/A',
         'rank' => $rankTitle,
+        'saved_rank' => $user['rank_title'] ?: 'No Rank', // what the member sees on their own pages
+        'points' => (float)$user['points'],
         'direct_nodes' => $directNodes,
         'downlines' => $totalDownlines,
         'gpv' => $gpv,
