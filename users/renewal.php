@@ -68,10 +68,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $fileName = 'renewal_' . $userId . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $allowed[$mime];
             if (move_uploaded_file($file['tmp_name'], $uploadDir . $fileName)) {
                 $stmt = $db->prepare("INSERT INTO subscription_renewals
-                    (user_id, package_id, package_name, distributor_type, amount, cycle, account_id, transaction_ref, payment_screenshot)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                    (user_id, package_id, package_name, distributor_type, amount, commission_total, cycle, account_id, transaction_ref, payment_screenshot)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                 $stmt->execute([
                     $userId, $req['package_id'], $req['package_label'], $req['type'], $req['amount'],
+                    $req['tier'] ? $req['commission']['total'] : null,
                     $settings['cycle'], $accountId ?: null, $txRef ?: null, 'super/uploads/renewals/' . $fileName,
                 ]);
                 $_SESSION['renewal_flash'] = 'Payment proof submitted! We will review it shortly.';
@@ -95,9 +96,10 @@ $isNew     = $req['type'] === 'new';
 $amount    = $req['amount'];
 $deadlineTs = strtotime(($settings['deadline'] ?: '2026-12-31') . ' 23:59:59');
 $isLate    = renewalIsLate($settings);
-$latePriceRaw = $settings[$req['package_key'] . '_' . $req['type'] . '_late'] ?? '';
-$latePrice = ($latePriceRaw !== '' && (float)$latePriceRaw > $amount) ? (float)$latePriceRaw : null;
+$latePrice = $req['late_amount'] > $amount ? $req['late_amount'] : null;
+$byCommission = $req['tier'] !== null;   // charged by commission received, not by package
 $isPending  = $latest && $latest['status'] === 'pending';
+if ($isPending) $amount = (float)$latest['amount'];   // what they already paid
 $isRejected = $latest && $latest['status'] === 'rejected';
 
 function money($v) { return '$' . rtrim(rtrim(number_format((float)$v, 2), '0'), '.'); }
@@ -183,6 +185,9 @@ function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                 <p class="mb-0 opacity-75 fs-6">
                     Hello <?php echo e($fullName); ?>, your <?php echo $tierName; ?> membership needs to be
                     <?php echo $isNew ? 'renewed' : 'reactivated'; ?> for <?php echo e($settings['cycle']); ?>.
+                    <?php if ($byCommission && !$isPending): ?>
+                        Your fee is based on the <strong><?php echo money($req['commission']['total']); ?></strong> in Direct and Team Building Commission you received from the company.
+                    <?php endif; ?>
                     Pay the amount below to one of our bank accounts and upload your payment screenshot.
                     Once approved, you will regain full access to your account.
                 </p>
@@ -242,8 +247,12 @@ function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                         <div class="fw-bold">Pay before <?php echo date('d F Y', $deadlineTs); ?></div>
                     </div>
                     <p class="small mb-3 opacity-90">
-                        If you do not renew before the end of <?php echo date('Y', $deadlineTs); ?>, the renewal price will increase<?php
-                        echo $latePrice ? ' to <strong>' . money($latePrice) . '</strong>' : ''; ?>.
+                        <?php if ($byCommission && !$latePrice): ?>
+                            Please reactivate your account before the end of <?php echo date('Y', $deadlineTs); ?>.
+                        <?php else: ?>
+                            If you do not renew before the end of <?php echo date('Y', $deadlineTs); ?>, the renewal price will increase<?php
+                            echo $latePrice ? ' to <strong>' . money($latePrice) . '</strong>' : ''; ?>.
+                        <?php endif; ?>
                     </p>
                     <div class="d-flex gap-2 text-center" id="countdown" data-deadline="<?php echo $deadlineTs * 1000; ?>">
                         <div class="unit flex-fill"><b data-u="d">0</b><small>Days</small></div>
@@ -260,6 +269,40 @@ function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                 </div>
                 <?php endif; ?>
 
+                <?php if ($byCommission): ?>
+                <div class="card-x p-4">
+                    <div class="section-title mb-2"><i class="bi bi-info-circle"></i> Why do I pay <?php echo money($amount); ?>?</div>
+                    <p class="small text-muted">
+                        Members who received Direct Commission and Team Building Commission from the company
+                        reactivate their account with a fee based on the total they received.
+                    </p>
+                    <table class="table price-table mb-4 align-middle">
+                        <tr><td>Direct Commission</td><td class="text-end"><?php echo money($req['commission']['direct']); ?></td></tr>
+                        <tr><td>Team Building Commission</td><td class="text-end"><?php echo money($req['commission']['team']); ?></td></tr>
+                        <tr class="fw-bold"><td>Total you received</td><td class="text-end"><?php echo money($req['commission']['total']); ?></td></tr>
+                    </table>
+
+                    <div class="section-title mb-2"><i class="bi bi-receipt"></i> Reactivation fees</div>
+                    <table class="table price-table mb-3 align-middle">
+                        <thead><tr class="small text-muted"><th>Commission received</th><th class="text-end">Fee</th></tr></thead>
+                        <?php foreach ($req['tiers'] as $i => $t):
+                            $next = $req['tiers'][$i + 1]['min_commission'] ?? null;
+                            $mine = $t['min_commission'] === $req['tier']['min_commission']; ?>
+                        <tr class="<?php echo $mine ? 'mine' : ''; ?>">
+                            <td>
+                                <?php echo money($t['min_commission']) . ($next !== null ? ' to less than ' . money($next) : ' and above'); ?>
+                                <?php if ($mine): ?><span class="badge bg-warning text-dark ms-1">You</span><?php endif; ?>
+                            </td>
+                            <td class="text-end"><?php echo money(renewalTierFee($settings, $t)); ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </table>
+                    <p class="small text-muted mb-0">
+                        Only Direct Commission and Team Building Commission are counted. Monthly profit and all other bonuses are not included.
+                        Amounts come from the company's official records.
+                    </p>
+                </div>
+                <?php else: ?>
                 <div class="card-x p-4">
                     <div class="section-title mb-3"><i class="bi bi-receipt"></i> <?php echo $tierName; ?> Renewal Prices</div>
                     <table class="table price-table mb-3 align-middle">
@@ -282,6 +325,7 @@ function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                         <?php endif; ?>
                     </p>
                 </div>
+                <?php endif; ?>
             </div>
 
             <!-- RIGHT: steps, banks, upload -->

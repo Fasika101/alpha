@@ -51,8 +51,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $late = trim($_POST[$k . '_late'] ?? '');
             $vals[$k . '_late'] = $late === '' ? '' : (string)max(0, (float)$late);
         }
-        renewalSaveSettings($pdo, $vals);
-        $_SESSION['success'] = 'Renewal settings saved.';
+        $vals['commission_fees_enabled'] = isset($_POST['commission_fees_enabled']) ? '1' : '0';
+
+        // Commission levels: rows left completely empty are ignored
+        $tiers = [];
+        $tierError = '';
+        foreach ((array)($_POST['tier_min'] ?? []) as $i => $min) {
+            $min = trim((string)$min);
+            $fee = trim((string)($_POST['tier_fee'][$i] ?? ''));
+            $late = trim((string)($_POST['tier_late'][$i] ?? ''));
+            if ($min === '' && $fee === '' && $late === '') continue;
+            if (!is_numeric($min) || !is_numeric($fee) || (float)$min <= 0 || (float)$fee <= 0 || ($late !== '' && (!is_numeric($late) || (float)$late < 0))) {
+                $tierError = 'Each commission level needs a commission amount and a fee above 0.';
+            } elseif (isset($tiers[number_format((float)$min, 2, '.', '')])) {
+                $tierError = 'Two commission levels have the same commission amount.';
+            }
+            $tiers[number_format((float)$min, 2, '.', '')] = [
+                'min_commission' => (float)$min, 'fee' => (float)$fee, 'late_fee' => (float)$late > 0 ? (float)$late : null,
+            ];
+        }
+        if ($tierError) {
+            $_SESSION['error'] = $tierError . ' Nothing was saved.';
+        } else {
+            renewalSaveSettings($pdo, $vals);
+            renewalSaveCommissionTiers($pdo, $tiers);
+            $_SESSION['success'] = 'Renewal settings saved.';
+        }
     }
     header('Location: ' . $back); exit();
 }
@@ -60,7 +84,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // ---------- Data ----------
 $settings = renewalGetSettings($pdo);
 $filter = $_GET['status'] ?? 'pending';
-if (!in_array($filter, ['pending', 'approved', 'rejected', 'all'], true)) $filter = 'pending';
+if (!in_array($filter, ['pending', 'approved', 'rejected', 'all', 'commission'], true)) $filter = 'pending';
+
+$tiers = renewalCommissionTiers($pdo);
+$commissionMembers = renewalCommissionMembers($pdo, $settings);
+$currentFees = array_column($commissionMembers, 'fee', 'id');
 
 $counts = ['pending' => 0, 'approved' => 0, 'rejected' => 0];
 $stmt = $pdo->prepare("SELECT status, COUNT(*) c, SUM(amount) s FROM subscription_renewals WHERE cycle = ? GROUP BY status");
@@ -85,8 +113,11 @@ $sql = "SELECT r.*, u.username, u.email, up.first_name, up.last_name, up.phone,
         WHERE r.cycle = ?" . ($filter !== 'all' ? " AND r.status = ?" : "") . "
         ORDER BY r.status = 'pending' DESC, r.created_at DESC";
 $stmt = $pdo->prepare($sql);
-$stmt->execute($filter !== 'all' ? [$settings['cycle'], $filter] : [$settings['cycle']]);
-$rows = $stmt->fetchAll();
+$rows = [];
+if ($filter !== 'commission') {
+    $stmt->execute($filter !== 'all' ? [$settings['cycle'], $filter] : [$settings['cycle']]);
+    $rows = $stmt->fetchAll();
+}
 
 function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 
@@ -157,7 +188,41 @@ include 'header.php';
                                         </tbody>
                                     </table>
                                 </div>
-                                <button class="btn btn-primary"><i class="ri-save-line"></i> Save settings</button>
+
+                                <h5 class="mt-4">Fees by commission received</h5>
+                                <p class="text-muted mb-2">
+                                    Members whose paid Direct + Team Building commission reaches a level pay that fee <strong>instead of</strong> the package price above.
+                                    A level applies until the next one starts. Below the first level, the package price applies.
+                                </p>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input" type="checkbox" name="commission_fees_enabled" id="commissionFees" <?php echo $settings['commission_fees_enabled'] === '1' ? 'checked' : ''; ?>>
+                                    <label class="form-check-label" for="commissionFees">Charge by commission received</label>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-bordered align-middle mb-2">
+                                        <thead class="table-light"><tr><th>Commission from ($)</th><th>Fee until deadline ($)</th><th>Fee after deadline ($)</th><th style="width:60px"></th></tr></thead>
+                                        <tbody id="tierRows">
+                                        <?php foreach ($tiers as $t): ?>
+                                            <tr>
+                                                <td><input type="number" step="0.01" min="0.01" name="tier_min[]" aria-label="Commission from" class="form-control" value="<?php echo (float)$t['min_commission']; ?>" required></td>
+                                                <td><input type="number" step="0.01" min="0.01" name="tier_fee[]" aria-label="Fee until deadline" class="form-control" value="<?php echo (float)$t['fee']; ?>" required></td>
+                                                <td><input type="number" step="0.01" min="0" name="tier_late[]" aria-label="Fee after deadline" class="form-control" value="<?php echo $t['late_fee'] !== null ? (float)$t['late_fee'] : ''; ?>" placeholder="Same fee"></td>
+                                                <td><button type="button" class="btn btn-sm btn-outline-danger remove-tier" title="Remove level" aria-label="Remove level"><i class="ri-delete-bin-line"></i></button></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <template id="tierTemplate">
+                                    <tr>
+                                        <td><input type="number" step="0.01" min="0.01" name="tier_min[]" aria-label="Commission from" class="form-control" required></td>
+                                        <td><input type="number" step="0.01" min="0.01" name="tier_fee[]" aria-label="Fee until deadline" class="form-control" required></td>
+                                        <td><input type="number" step="0.01" min="0" name="tier_late[]" aria-label="Fee after deadline" class="form-control" placeholder="Same fee"></td>
+                                        <td><button type="button" class="btn btn-sm btn-outline-danger remove-tier" title="Remove level" aria-label="Remove level"><i class="ri-delete-bin-line"></i></button></td>
+                                    </tr>
+                                </template>
+                                <button type="button" class="btn btn-sm btn-outline-secondary mb-3" id="addTier"><i class="ri-add-line"></i> Add level</button>
+                                <div><button class="btn btn-primary"><i class="ri-save-line"></i> Save settings</button></div>
                             </form>
                         </div>
                     </div>
@@ -185,11 +250,45 @@ include 'header.php';
 
                 <!-- Filter -->
                 <ul class="nav nav-pills mb-3">
-                    <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'all' => 'All'] as $k => $label): ?>
-                        <li class="nav-item"><a class="nav-link <?php echo $filter === $k ? 'active' : ''; ?>" href="?status=<?php echo $k; ?>"><?php echo $label; ?><?php if (isset($counts[$k])): ?> <span class="badge bg-light text-dark ms-1"><?php echo $counts[$k]; ?></span><?php endif; ?></a></li>
+                    <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'all' => 'All', 'commission' => 'Charged by commission'] as $k => $label): ?>
+                        <li class="nav-item"><a class="nav-link <?php echo $filter === $k ? 'active' : ''; ?>" href="?status=<?php echo $k; ?>"><?php echo $label; ?><?php $n = $k === 'commission' ? count($commissionMembers) : ($counts[$k] ?? null); if ($n !== null): ?> <span class="badge bg-light text-dark ms-1"><?php echo $n; ?></span><?php endif; ?></a></li>
                     <?php endforeach; ?>
                 </ul>
 
+                <?php if ($filter === 'commission'): ?>
+                <div class="card">
+                    <div class="card-body">
+                        <p class="text-muted">Platinum and Diamond members who pay by commission received. The list updates by itself when commissions are paid or fees change.</p>
+                        <table id="commission-table" class="table table-striped table-hover dt-responsive nowrap w-100 align-middle">
+                            <thead><tr><th>Member</th><th>Direct</th><th>Team Building</th><th>Total received</th><th>Level</th><th>Fee</th><th>This cycle</th></tr></thead>
+                            <tbody>
+                            <?php foreach ($commissionMembers as $m):
+                                $name = trim(($m['first_name'] ?? '') . ' ' . ($m['last_name'] ?? '')); ?>
+                                <tr>
+                                    <td>
+                                        <div class="fw-semibold"><?php echo h($name ?: $m['username']); ?></div>
+                                        <div class="small text-muted"><?php echo h($m['username']); ?> &middot; ID <?php echo (int)$m['id']; ?><?php echo $m['phone'] ? ' &middot; ' . h($m['phone']) : ''; ?></div>
+                                    </td>
+                                    <?php foreach (['direct', 'team', 'total'] as $k): ?>
+                                        <td data-order="<?php echo $m['commission'][$k]; ?>">$<?php echo number_format($m['commission'][$k], 2); ?></td>
+                                    <?php endforeach; ?>
+                                    <td data-order="<?php echo (float)$m['tier']['min_commission']; ?>">From $<?php echo number_format((float)$m['tier']['min_commission']); ?></td>
+                                    <td class="fw-bold" data-order="<?php echo $m['fee']; ?>">$<?php echo number_format($m['fee'], 2); ?></td>
+                                    <td>
+                                        <?php if ($m['renewal_status']): ?>
+                                            <span class="badge bg-<?php echo ['pending' => 'warning', 'approved' => 'success', 'rejected' => 'danger'][$m['renewal_status']]; ?>"><?php echo ucfirst($m['renewal_status']); ?></span>
+                                            <span class="small text-muted">$<?php echo number_format((float)$m['renewal_amount'], 2); ?></span>
+                                        <?php else: ?>
+                                            <span class="text-muted">Not paid yet</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <?php else: ?>
                 <div class="card">
                     <div class="card-body">
                         <table id="renewals-table" class="table table-striped table-hover dt-responsive nowrap w-100 align-middle">
@@ -220,7 +319,16 @@ include 'header.php';
                                         <?php endif; ?>
                                     </td>
                                     <td><?php echo $r['distributor_type'] === 'new' ? '<span class="badge bg-primary-subtle text-primary">New</span>' : '<span class="badge bg-dark-subtle text-dark">Old</span>'; ?></td>
-                                    <td class="fw-bold">$<?php echo number_format((float)$r['amount'], 2); ?></td>
+                                    <td>
+                                        <strong>$<?php echo number_format((float)$r['amount'], 2); ?></strong>
+                                        <?php if ($r['commission_total'] !== null): ?>
+                                            <div class="small text-muted">Commission: $<?php echo number_format((float)$r['commission_total'], 2); ?></div>
+                                        <?php endif; ?>
+                                        <?php $feeNow = $currentFees[$r['user_id']] ?? null;
+                                        if ($r['status'] === 'pending' && $feeNow !== null && (float)$r['amount'] < $feeNow): ?>
+                                            <div class="small text-danger fw-semibold">Fee is now $<?php echo number_format($feeNow, 2); ?></div>
+                                        <?php endif; ?>
+                                    </td>
                                     <td><?php echo $r['acc_bank'] ? h($r['acc_bank']) . '<div class="small text-muted">' . h($r['acc_no']) . '</div>' : '<span class="text-muted">-</span>'; ?></td>
                                     <td><?php echo $r['transaction_ref'] ? h($r['transaction_ref']) : '<span class="text-muted">-</span>'; ?></td>
                                     <td>
@@ -252,6 +360,7 @@ include 'header.php';
                         </table>
                     </div>
                 </div>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -298,7 +407,12 @@ include 'header.php';
 <script src="assets/vendor/datatables.net-responsive-bs5/js/responsive.bootstrap5.min.js"></script>
 <script>
 $(function () {
-    $('#renewals-table').DataTable({ order: [], pageLength: 25, responsive: true });
+    $('#renewals-table, #commission-table').DataTable({ order: [], pageLength: 25, responsive: true });
+
+    $('#addTier').on('click', function () {
+        $('#tierRows').append(document.getElementById('tierTemplate').content.cloneNode(true)).find('tr:last input:first').trigger('focus');
+    });
+    $('#tierRows').on('click', '.remove-tier', function () { $(this).closest('tr').remove(); });
 
     $(document).on('click', '.view-shot', function (e) {
         e.preventDefault();

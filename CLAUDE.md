@@ -108,6 +108,20 @@ Other details:
 
 ## Feature log
 
+### Reactivation fee by commission received (Dec 2026)
+- From the "Former Members Account Reactivation" notice. A Platinum/Diamond member whose **paid Direct + Team Building commission**
+  reaches a level pays that level's fee **instead of** the package price. Below the first level the package price applies.
+  Starting levels: $2,000→$250, $4,000→$350, $6,000→$900, $8,000→$1,000, $10,000→$1,200, $15,000→$2,500, $20,000→$2,800, $25,000+→$3,200.
+  A level applies until the next one starts ($3,999 pays the $2,000 fee).
+- **What counts** (`renewalCommissionTotals`): `commissions` rows with status `paid`. Type `matching` = Team Building; **blank** type = Direct
+  (`process_weekly_commissions.php` writes `referral`, which is not in the ENUM, so MySQL stores it blank).
+  `c_wallet` (shown to members as "Monthly Commission, not withdrawable") and all bonuses are excluded.
+- Table `renewal_commission_tiers` (min_commission, fee, late_fee) is filled once (`commission_tiers_seeded` setting).
+  Setting `commission_fees_enabled` turns it off. `subscription_renewals.commission_total` stores the total the fee was based on.
+- Admin (`super/subscription_renewals.php`): levels are edited under **Prices & deadline**; the **Charged by commission** tab lists every
+  affected member. A pending payment lower than the member's current fee shows "Fee is now $X".
+- Member (`users/renewal.php`): "Why do I pay $X?" card with their direct, team building and total commission, and the fee table.
+
 ### Profile uplines + subscription dates, unlimited genealogy (Dec 2026)
 - **Profile:** shows Position ID (`users.position_id`) and Referral ID (`users.referral_id`, else `sponsor_id`) with username and name.
   Below "Member Since" it shows when the admin approved the renewal payment and the next expiry date (one year later).
