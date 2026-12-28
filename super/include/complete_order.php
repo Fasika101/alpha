@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/require_auth.php'; ?>
 <?php
      include_once('config.php');
 

@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/include/require_auth.php'; ?>
 <?php
 header('Content-Type: application/json');
 if (session_status() === PHP_SESSION_NONE) { session_start(); }

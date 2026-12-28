@@ -160,12 +160,20 @@ class SuperAuth {
     }
     
     /**
+     * True only for a session created by the admin login. The member portal shares the same
+     * session and also sets logged_in, so logged_in alone does not mean admin.
+     */
+    private function hasAdminSession() {
+        return isset($_SESSION['logged_in']) && $_SESSION['logged_in'] === true && !empty($_SESSION['adminid']);
+    }
+    
+    /**
      * Validate session security
      * Note: This method checks session data directly to avoid infinite loops
      */
     public function validateSession() {
         // Check if session is set (don't call isLoggedIn() to avoid infinite loop)
-        if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
+        if (!$this->hasAdminSession()) {
             return false;
         }
         
@@ -192,7 +200,7 @@ class SuperAuth {
      */
     public function isLoggedIn() {
         // Check session
-        if (isset($_SESSION['logged_in']) && $_SESSION['logged_in'] === true) {
+        if ($this->hasAdminSession()) {
             return $this->validateSession();
         }
         

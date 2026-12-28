@@ -108,6 +108,13 @@ Other details:
 
 ## Feature log
 
+### Security: admin pages require an admin login (Dec 2026)
+- The member portal and the admin panel share one PHP session and both set `logged_in`. Admin pages must therefore also check `adminid`,
+  which only the admin login sets. `require_auth.php` does this (`hasAdminSession()` in `super/include/auth.php`).
+- Every new file in `super/` must load `include/require_auth.php`; JSON endpoints check `logged_in` **and** `adminid` and return 401.
+- Unused leftovers that had no login check now load it too (`update-code.php`, `blog_admin.php`, `setup_database.php`, `add_accounts.php`,
+  the horizontal-scroll scripts, `include/complete_order.php`).
+
 ### Faster admin members lists (Dec 2026)
 - **Problem:** `super/members.php` ran 4 extra queries and printed 2 hidden modals per member: 39 MB of HTML and about 6 s locally.
 - **Fix:** DataTables server-side processing. `super/api/members_data.php` returns one page of rows (search, sort, package filter and

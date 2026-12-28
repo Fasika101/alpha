@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/include/require_auth.php'; ?>
 <?php
 // Script to add horizontal scrolling to all tables in admin directory
 

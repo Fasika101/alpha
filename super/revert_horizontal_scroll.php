@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/include/require_auth.php'; ?>
 <?php
 // Script to revert horizontal scrolling changes from tables in admin directory
 
