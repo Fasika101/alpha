@@ -8,7 +8,6 @@ require_once 'include/require_auth.php';
 
     // Package filter
     $filter_package = isset($_GET['package']) ? trim($_GET['package']) : 'all';
-    $safe_filter_package = mysqli_real_escape_string($connection, $filter_package);
 
     // Fetch active packages for filter header
     $packagesResult = mysqli_query($connection, "SELECT name FROM packages WHERE status = 'active' ORDER BY id ASC");
@@ -45,6 +44,7 @@ require_once 'include/require_auth.php';
         
         if ($user_id > 0 && in_array($role, ['admin', 'user'])) {
             $stmt = $connection->prepare("UPDATE users SET role = ? WHERE id = ?");
+            $role = $role === 'user' ? 'member' : $role; // the column has no 'user' value
             $stmt->bind_param("si", $role, $user_id);
             if ($stmt->execute()) {
                 $_SESSION['success'] = "User role updated successfully!";
@@ -65,6 +65,7 @@ require_once 'include/require_auth.php';
         
         if ($user_id > 0 && in_array($status, ['active', 'inactive', 'suspended']) && in_array($role, ['admin', 'user'])) {
             $stmt = $connection->prepare("UPDATE users SET status = ?, role = ? WHERE id = ?");
+            $role = $role === 'user' ? 'member' : $role; // the column has no 'user' value
             $stmt->bind_param("ssi", $status, $role, $user_id);
             if ($stmt->execute()) {
                 $_SESSION['success'] = "User status and role updated successfully!";
@@ -147,292 +148,10 @@ require_once 'include/require_auth.php';
                                 <div class="card-body">
                                     
                                     <div style="overflow-x: auto; width: 100%;">
-                                        <table id="members-table" class="table table-striped table-bordered nowrap w-100">
-                                            <thead>
-                                                <tr>
-                                                    <th>ID</th>
-                                                    <th>Username</th>
-                                                    <th>Name</th>
-                                                    <th>Email</th>
-                                                    <th>Phone</th>
-                                                    <th>Country</th>
-                                                    <th>Package</th>
-                                                    <th>Points</th>
-                                                    <th>Status</th>
-                                                    <th>Role</th>
-                                                    <th>Joined</th>
-                                                    <th>Actions</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <?php
-                                                // Build members query with latest completed package per user
-                                                $query = "
-                                                    SELECT 
-                                                        u.id, 
-                                                        u.username, 
-                                                        u.email, 
-                                                        u.status, 
-                                                        u.role,
-                                                        u.created_at,
-                                                        up.first_name,
-                                                        up.middle_name,
-                                                        up.last_name,
-                                                        up.phone,
-                                                        IFNULL(p.total_points, 0) AS total_points,
-                                                        ur.rank_title,
-                                                        c.name as country_name,
-                                                        (
-                                                            SELECT pp2.package_name
-                                                            FROM package_purchases pp2
-                                                            WHERE pp2.user_id = u.id
-                                                              AND pp2.status = 'completed'
-                                                              AND pp2.verified_at IS NOT NULL
-                                                            ORDER BY pp2.verified_at DESC, pp2.id DESC
-                                                            LIMIT 1
-                                                        ) AS latest_package
-                                                    FROM users u
-                                                    LEFT JOIN user_profiles up ON u.id = up.user_id
-                                                    LEFT JOIN user_ranks ur ON u.id = ur.user_id
-                                                    LEFT JOIN points p ON u.id = p.user_id
-                                                    LEFT JOIN countries c ON up.country_id = c.id
-                                                ";
-
-                                                // Apply package filter using HAVING on computed column
-                                                if ($filter_package !== 'all' && $safe_filter_package !== '') {
-                                                    $query .= " HAVING latest_package = '" . $safe_filter_package . "' ";
-                                                }
-
-                                                $query .= " ORDER BY u.created_at DESC ";
-                                                $result = mysqli_query($connection, $query);
-                                                
-                                                while ($row = mysqli_fetch_assoc($result)) {
-                                                    $fullName = $row['first_name'];
-                                                    if (!empty($row['middle_name'])) {
-                                                        $fullName .= ' ' . $row['middle_name'];
-                                                    }
-                                                    $fullName .= ' ' . $row['last_name'];
-                                                    $fullName = trim($fullName);
-                                                    
-                                                    // Check if package is completed
-                                                    $packageCheck = mysqli_query($connection, "
-                                                        SELECT COUNT(*) as has_completed 
-                                                        FROM package_purchases 
-                                                        WHERE user_id = {$row['id']} AND status = 'completed' AND verified_at IS NOT NULL
-                                                    ");
-                                                    $packageData = mysqli_fetch_assoc($packageCheck);
-                                                    $hasCompletedPackage = $packageData['has_completed'] > 0;
-                                                    
-                                                    $displayRank = $hasCompletedPackage ? ($row['rank_title'] ?: 'Bronze') : 'Bronze';
-                                                    $displayPoints = (float)($row['total_points'] ?? 0);
-                                                    $displayPackage = $row['latest_package'] ?: 'None';
-                                                    
-                                                    $statusBadge = '';
-                                                    switch($row['status']) {
-                                                        case 'active':
-                                                            $statusBadge = '<span class="badge bg-success">Active</span>';
-                                                            break;
-                                                        case 'inactive':
-                                                            $statusBadge = '<span class="badge bg-secondary">Inactive</span>';
-                                                            break;
-                                                        case 'suspended':
-                                                            $statusBadge = '<span class="badge bg-danger">Suspended</span>';
-                                                            break;
-                                                    }
-                                                    
-                                                    $roleBadge = $row['role'] == 'admin' 
-                                                        ? '<span class="badge bg-primary">Admin</span>' 
-                                                        : '<span class="badge bg-info">User</span>';
-                                                ?>
-                                                <tr>
-                                                    <td><?php echo $row['id']; ?></td>
-                                                    <td><?php echo htmlspecialchars($row['username']); ?></td>
-                                                    <td><?php echo htmlspecialchars($fullName ?: 'N/A'); ?></td>
-                                                    <td><?php echo htmlspecialchars($row['email']); ?></td>
-                                                    <td><?php echo htmlspecialchars($row['phone'] ?: 'N/A'); ?></td>
-                                                    <td><?php echo htmlspecialchars($row['country_name'] ?: 'N/A'); ?></td>
-                                                    <td><?php echo htmlspecialchars($displayPackage); ?></td>
-                                                    <td><?php echo number_format($displayPoints); ?></td>
-                                                    <td><?php echo $statusBadge; ?></td>
-                                                    <td><?php echo $roleBadge; ?></td>
-                                                    <td><?php echo date('M d, Y', strtotime($row['created_at'])); ?></td>
-                                                    <td>
-                                                        <div class="btn-group" role="group">
-                                                            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#statusModal<?php echo $row['id']; ?>">
-                                                                <i class="ri-settings-3-line"></i>
-                                                            </button>
-                                                            <button type="button" class="btn btn-sm btn-info" data-bs-toggle="modal" data-bs-target="#viewModal<?php echo $row['id']; ?>">
-                                                                <i class="ri-eye-line"></i>
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                                
-                                                <!-- Status Update Modal -->
-                                                <div class="modal fade" id="statusModal<?php echo $row['id']; ?>" tabindex="-1">
-                                                    <div class="modal-dialog">
-                                                        <div class="modal-content">
-                                                            <div class="modal-header">
-                                                                <h5 class="modal-title">Update Status & Role - <?php echo htmlspecialchars($row['username']); ?></h5>
-                                                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                                                            </div>
-                                                            <form method="POST">
-                                                                <div class="modal-body">
-                                                                    <input type="hidden" name="user_id" value="<?php echo $row['id']; ?>">
-                                                                    <div class="mb-3">
-                                                                        <label class="form-label">Status</label>
-                                                                        <select name="status" class="form-select" required>
-                                                                            <option value="active" <?php echo $row['status'] == 'active' ? 'selected' : ''; ?>>Active</option>
-                                                                            <option value="inactive" <?php echo $row['status'] == 'inactive' ? 'selected' : ''; ?>>Inactive</option>
-                                                                            <option value="suspended" <?php echo $row['status'] == 'suspended' ? 'selected' : ''; ?>>Suspended</option>
-                                                                        </select>
-                                                                    </div>
-                                                                    <div class="mb-3">
-                                                                        <label class="form-label">Role</label>
-                                                                        <select name="role" class="form-select" required>
-                                                                            <option value="user" <?php echo $row['role'] == 'user' ? 'selected' : ''; ?>>User</option>
-                                                                            <option value="admin" <?php echo $row['role'] == 'admin' ? 'selected' : ''; ?>>Admin</option>
-                                                                        </select>
-                                                                    </div>
-                                                                </div>
-                                                                <div class="modal-footer">
-                                                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                                                                    <button type="submit" name="update_both" class="btn btn-primary">Update Both</button>
-                                                                </div>
-                                                            </form>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                
-                                                <!-- View Details Modal -->
-                                                <div class="modal fade" id="viewModal<?php echo $row['id']; ?>" tabindex="-1">
-                                                    <div class="modal-dialog modal-lg">
-                                                        <div class="modal-content">
-                                                            <div class="modal-header">
-                                                                <h5 class="modal-title">Member Details - <?php echo htmlspecialchars($row['username']); ?></h5>
-                                                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                                                            </div>
-                                                            <div class="modal-body">
-                                                                <?php
-                                                                // Get full user details
-                                                                $detailQuery = "
-                                                                    SELECT 
-                                                                        u.*,
-                                                                        up.*,
-                                                                        ur.*,
-                                                                        IFNULL(p.total_points, 0) AS total_points,
-                                                                        c.name as country_name,
-                                                                        b.name as branch_name,
-                                                                        r.name as region_name,
-                                                                        z.name as zone_name,
-                                                                        w.balance,
-                                                                        w.total_earned
-                                                                    FROM users u
-                                                                    LEFT JOIN user_profiles up ON u.id = up.user_id
-                                                                    LEFT JOIN user_ranks ur ON u.id = ur.user_id
-                                                                    LEFT JOIN points p ON u.id = p.user_id
-                                                                    LEFT JOIN countries c ON up.country_id = c.id
-                                                                    LEFT JOIN branches b ON up.branch_id = b.id
-                                                                    LEFT JOIN regions r ON up.region_id = r.id
-                                                                    LEFT JOIN zones z ON up.zone_id = z.id
-                                                                    LEFT JOIN wallets w ON u.id = w.user_id
-                                                                    WHERE u.id = {$row['id']}
-                                                                ";
-                                                                $detailResult = mysqli_query($connection, $detailQuery);
-                                                                $details = mysqli_fetch_assoc($detailResult);
-                                                                
-                                                                // Get referral info
-                                                                $referralQuery = mysqli_query($connection, "
-                                                                    SELECT u2.username, u2.email 
-                                                                    FROM users u
-                                                                    LEFT JOIN users u2 ON u.referral_id = u2.id
-                                                                    WHERE u.id = {$row['id']}
-                                                                ");
-                                                                $referralInfo = mysqli_fetch_assoc($referralQuery);
-                                                                
-                                                                // Get position info
-                                                                $positionQuery = mysqli_query($connection, "
-                                                                    SELECT u2.username, u2.email 
-                                                                    FROM users u
-                                                                    LEFT JOIN users u2 ON u.position_id = u2.id
-                                                                    WHERE u.id = {$row['id']}
-                                                                ");
-                                                                $positionInfo = mysqli_fetch_assoc($positionQuery);
-                                                                ?>
-                                                                <div class="row">
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Username:</strong> <?php echo htmlspecialchars($row['username']); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Email:</strong> <?php echo htmlspecialchars($row['email']); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Full Name:</strong> <?php echo htmlspecialchars($fullName ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Phone:</strong> <?php echo htmlspecialchars($details['phone'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Country:</strong> <?php echo htmlspecialchars($details['country_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Branch:</strong> <?php echo htmlspecialchars($details['branch_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Region:</strong> <?php echo htmlspecialchars($details['region_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Zone:</strong> <?php echo htmlspecialchars($details['zone_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Bank Account:</strong> <?php echo htmlspecialchars($details['bank_account'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Bank Name:</strong> <?php echo htmlspecialchars($details['bank_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Account Holder:</strong> <?php echo htmlspecialchars($details['account_holder_name'] ?: 'N/A'); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Referral ID:</strong> <?php echo $referralInfo ? htmlspecialchars($referralInfo['username'] . ' (' . $referralInfo['email'] . ')') : 'N/A'; ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Position ID:</strong> <?php echo $positionInfo ? htmlspecialchars($positionInfo['username'] . ' (' . $positionInfo['email'] . ')') : 'N/A'; ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Rank:</strong> <?php echo htmlspecialchars($displayRank); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Points (GPV):</strong> <?php echo number_format((float)($details['total_points'] ?? 0), 2); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Wallet Balance:</strong> $<?php echo number_format($details['balance'] ?: 0, 2); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Total Earned:</strong> $<?php echo number_format($details['total_earned'] ?: 0, 2); ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Status:</strong> <?php echo $statusBadge; ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Role:</strong> <?php echo $roleBadge; ?>
-                                                                    </div>
-                                                                    <div class="col-md-6 mb-3">
-                                                                        <strong>Member Since:</strong> <?php echo date('F d, Y H:i', strtotime($row['created_at'])); ?>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                            <div class="modal-footer">
-                                                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <?php
-                                                }
-                                                ?>
-                                            </tbody>
-                                        </table>
+                                        <?php
+                                        $membersQuery = ['package' => $filter_package];
+                                        include 'include/members_table.php';
+                                        ?>
                                     </div>
                                 </div>
                             </div>
@@ -449,43 +168,6 @@ require_once 'include/require_auth.php';
     <!-- Datatables js -->
     <script src="assets/vendor/datatables.net/js/jquery.dataTables.min.js"></script>
     <script src="assets/vendor/datatables.net-bs5/js/dataTables.bootstrap5.min.js"></script>
-    <script src="assets/vendor/datatables.net-responsive/js/dataTables.responsive.min.js"></script>
-    <script src="assets/vendor/datatables.net-responsive-bs5/js/responsive.bootstrap5.min.js"></script>
-
-    <!-- Initialize Datatable (match blog-index) -->
-    <script>
-        $(document).ready(function() {
-            $('#members-table').DataTable({
-                responsive: false,
-                scrollX: true,
-                autoWidth: false,
-                order: [[0, 'desc']],
-                columnDefs: [
-                    { width: "60px", targets: 0, className: "text-center" },   // ID
-                    { width: "150px", targets: 1 },                            // Username
-                    { width: "200px", targets: 2 },                            // Name
-                    { width: "220px", targets: 3 },                            // Email
-                    { width: "140px", targets: 4 },                            // Phone
-                    { width: "140px", targets: 5 },                            // Country
-                    { width: "160px", targets: 6 },                            // Package
-                    { width: "100px", targets: 7, className: "text-center" }, // Points
-                    { width: "110px", targets: 8 },                            // Status
-                    { width: "100px", targets: 9 },                            // Role
-                    { width: "140px", targets: 10 },                           // Joined
-                    { width: "120px", targets: 11 }                            // Actions
-                ],
-                language: {
-                    paginate: {
-                        previous: "<i class='ri-arrow-left-s-line'></i>",
-                        next: "<i class='ri-arrow-right-s-line'></i>"
-                    }
-                },
-                drawCallback: function () {
-                    $(".dataTables_paginate > .pagination").addClass("pagination-rounded")
-                }
-            });
-        });
-    </script>
 
     <!-- App js -->
     <script src="assets/js/app.min.js"></script>

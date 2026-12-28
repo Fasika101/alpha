@@ -108,6 +108,14 @@ Other details:
 
 ## Feature log
 
+### Faster admin members lists (Dec 2026)
+- **Problem:** `super/members.php` ran 4 extra queries and printed 2 hidden modals per member: 39 MB of HTML and about 6 s locally.
+- **Fix:** DataTables server-side processing. `super/api/members_data.php` returns one page of rows (search, sort, package filter and
+  `zero_points` are done in SQL) and the details pop-up (`?action=detail&id=`). It requires `adminid` in the session.
+- `super/include/members_table.php` is the table, the pop-ups and the script, shared by `members.php` and `members-new.php`.
+- The form's "User" role is saved as `member` (`users.role` has no `user` value, so it was stored blank). Most existing members have a blank role.
+- For other long admin lists, follow the same pattern instead of printing every row.
+
 ### Reactivation fee by commission received (Dec 2026)
 - From the "Former Members Account Reactivation" notice. A Platinum/Diamond member whose **paid Direct + Team Building commission**
   reaches a level pays that level's fee **instead of** the package price. Below the first level the package price applies.
