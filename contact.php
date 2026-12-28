@@ -1,3 +1,37 @@
+<?php
+require_once 'users/config/config.php'; // getDB(), session
+require_once 'includes/contact_messages.php';
+
+if (empty($_SESSION['contact_csrf'])) {
+    $_SESSION['contact_csrf'] = bin2hex(random_bytes(16));
+}
+
+$contactError = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['contact_csrf'])) {
+    if (!is_string($_POST['contact_csrf']) || !hash_equals($_SESSION['contact_csrf'], $_POST['contact_csrf'])) {
+        $contactError = 'Your session expired. Please send the message again.';
+    } else {
+        try {
+            // "website" is hidden from people; only bots fill it in, so their message is dropped
+            $contactError = empty($_POST['website'])
+                ? (string)contactSaveMessage(getDB(), $_POST, $_SERVER['REMOTE_ADDR'] ?? '')
+                : '';
+        } catch (Throwable $e) {
+            error_log('Contact form: ' . $e->getMessage());
+            $contactError = 'We could not send your message right now. Please try again later.';
+        }
+        if ($contactError === '') {
+            $_SESSION['contact_sent'] = true;
+            header('Location: contact.php#contact-form-box');
+            exit;
+        }
+    }
+}
+$contactSent = $contactError === '' && !empty($_SESSION['contact_sent']);
+unset($_SESSION['contact_sent']);
+$old = fn($key) => htmlspecialchars(is_string($_POST[$key] ?? null) ? $_POST[$key] : '', ENT_QUOTES, 'UTF-8');
+$oldTopic = is_string($_POST['service'] ?? null) ? $_POST['service'] : 'membership';
+?>
 <!DOCTYPE html>
 <html lang="en">
 
@@ -113,49 +147,50 @@ include 'includes/header.php';
                     <div class="inner">
                         <div class="sec-title left-aligned">
                             <div class="sub-title">get in touch</div>
-                            <h2>drop us a line with estimate</h2>
+                            <h2>send us a message</h2>
                         </div>
                         <div class="form-box">
-                            <div class="default-form contact-form">
-                                <form method="post" action="https://t.commonsupport.com/callix/sendemail.php" id="contact-form" novalidate="novalidate">
+                            <div class="default-form contact-form" id="contact-form-box" style="scroll-margin-top: 130px;">
+                                <?php if ($contactSent): ?>
+                                    <div class="alert alert-success" role="status">Thank you! We received your message and will reply soon.</div>
+                                <?php elseif ($contactError): ?>
+                                    <div class="alert alert-danger" role="alert"><?php echo htmlspecialchars($contactError); ?></div>
+                                <?php endif; ?>
+                                <form method="post" action="contact.php#contact-form-box" id="contact-form" novalidate="novalidate">
+                                    <input type="hidden" name="contact_csrf" value="<?php echo $_SESSION['contact_csrf']; ?>">
+                                    <div style="position: absolute; left: -9999px;" aria-hidden="true">
+                                        <input type="text" name="website" tabindex="-1" autocomplete="off">
+                                    </div>
                                     <div class="service-select clearfix">
+                                        <?php foreach (CONTACT_TOPICS as $value => $label): ?>
                                         <div class="radio-block">
-                                            <input type="radio" name="service" id="radio-1">
-                                            <label for="radio-1">Web Design</label>
+                                            <input type="radio" name="service" id="topic-<?php echo $value; ?>" value="<?php echo $value; ?>" <?php echo $oldTopic === $value ? 'checked' : ''; ?>>
+                                            <label for="topic-<?php echo $value; ?>"><?php echo $label; ?></label>
                                         </div>
-                                        <div class="radio-block">
-                                            <input checked="" type="radio" name="service" id="radio-2">
-                                            <label for="radio-2">UIx Design</label>
-                                        </div>
-                                        <div class="radio-block">
-                                            <input type="radio" name="service" id="radio-3">
-                                            <label for="radio-3">Game Design</label>
-                                        </div>
-                                        <div class="radio-block">
-                                            <input type="radio" name="service" id="radio-4">
-                                            <label for="radio-4">Icon Design</label>
-                                        </div>
-                                        <div class="radio-block">
-                                            <input type="radio" name="service" id="radio-5">
-                                            <label for="radio-5">consultacny</label>
-                                        </div>
+                                        <?php endforeach; ?>
                                     </div>                       
                                     <div class="form-group">
                                         <div class="field-inner">
-                                            <input type="text" name="username" placeholder="Enter your name" required="" value="">
+                                            <input type="text" name="username" placeholder="Enter your name" maxlength="150" required="" value="<?php echo $old('username'); ?>">
                                             <div class="field-icon"><span class="flaticon-people"></span></div>
                                         </div>
                                     </div>
                                     <div class="form-group">
                                         <div class="field-inner">
-                                            <input type="email" name="email" placeholder="Enter your email" required="" value="">
+                                            <input type="email" name="email" placeholder="Enter your email" maxlength="190" required="" value="<?php echo $old('email'); ?>">
                                             <div class="field-icon"><span class="flaticon-envelope"></span></div>
+                                        </div>
+                                    </div>
+                                    <div class="form-group">
+                                        <div class="field-inner">
+                                            <input type="tel" name="phone" placeholder="Enter your phone (optional)" maxlength="30" value="<?php echo $old('phone'); ?>">
+                                            <div class="field-icon"><span class="fa fa-phone-alt"></span></div>
                                         </div>
                                     </div>
 
                                     <div class="form-group">
                                         <div class="field-inner">
-                                            <textarea name="message" placeholder="Type your message" required=""></textarea>
+                                            <textarea name="message" placeholder="Type your message" maxlength="5000" required=""><?php echo $old('message'); ?></textarea>
                                             <div class="field-icon"><span class="flaticon-edit"></span></div>
                                         </div>
                                     </div>

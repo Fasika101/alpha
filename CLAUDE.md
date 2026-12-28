@@ -108,6 +108,14 @@ Other details:
 
 ## Feature log
 
+### Contact form and admin messages (Dec 2026)
+- **Problem:** the public form posted to the template author's demo server, `contact_table` did not exist, and `super/view-contact.php`
+  had a syntax error. Messages never reached the admin.
+- `includes/contact_messages.php` holds the table (`CONTACT_TABLE_SQL`, created automatically), the topics (`CONTACT_TOPICS`) and
+  `contactSaveMessage()` (validation, max 5 messages per hour per IP). `contact.php` adds CSRF and a hidden anti-bot field.
+- Admin: `super/contact.php` (new/read), `contact-replied.php`, `view-contact.php` (opening marks it read; "Mark as Replied").
+- No email is sent when a message arrives; it only shows in the admin panel.
+
 ### Security: admin pages require an admin login (Dec 2026)
 - The member portal and the admin panel share one PHP session and both set `logged_in`. Admin pages must therefore also check `adminid`,
   which only the admin login sets. `require_auth.php` does this (`hasAdminSession()` in `super/include/auth.php`).

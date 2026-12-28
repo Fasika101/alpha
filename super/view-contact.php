@@ -1,12 +1,9 @@
 <?php
-include 'header.php';
-include('include/config.php');
-if(strlen($_SESSION['adminid'])==0)
-{ 
-    header('location:auth-login.php');
-}
-else{
-    $id = intval($_GET['id']);
+require_once 'include/require_auth.php';
+require_once __DIR__ . '/../includes/contact_messages.php';
+$connection->query(CONTACT_TABLE_SQL);
+
+    $id = intval($_GET['id'] ?? 0);
     
     // Handle status updates
     if (isset($_POST['action']) && $_POST['action'] == 'mark_replied') {
@@ -14,7 +11,7 @@ else{
         $status = 'replied';
         $update_stmt->bind_param('si', $status, $id);
         if ($update_stmt->execute()) {
-            echo '<script>window.location.href = "view-contact.php?id=' . $id . '";</script>';
+            header('Location: view-contact.php?id=' . $id);
             exit;
         }
     }
@@ -37,27 +34,18 @@ else{
     $stmt->execute();
     $result = $stmt->get_result();
     $row = $result->fetch_assoc();
+    if (!$row) {
+        // Deleted or wrong link
+        header('Location: contact.php');
+        exit;
+    }
+
+include 'header.php';
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8" />
-    <title>View Contact Details | TWG Cleaning Services Admin</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
-    <!-- App favicon -->
-    <link rel="shortcut icon" href="assets/images/favicon.ico">
-    
-    <!-- App css -->
-    <link href="assets/css/app.min.css" rel="stylesheet" type="text/css" id="app-style" />
-    
-    <!-- Icons -->
-    <link href="assets/css/icons.min.css" rel="stylesheet" type="text/css" />
-</head>
 
 <body>
     <!-- Begin page -->
-    <div id="wrapper">
+    <div class="wrapper">
         
         <!-- ========== Left Sidebar Start ========== -->
         <?php include('sidebar.php'); ?>
@@ -131,7 +119,7 @@ else{
                                                     <td><strong>Service:</strong></td>
                                                     <td>
                                                         <span class="badge bg-info">
-                                                            <?php echo ucfirst(str_replace('-', ' ', $row['service'])); ?>
+                                                            <?php echo htmlentities(ucfirst(str_replace('-', ' ', $row['service']))); ?>
                                                         </span>
                                                     </td>
                                                 </tr>

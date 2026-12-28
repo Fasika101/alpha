@@ -6,6 +6,8 @@
 include 'header.php';
 include_once('include/config.php');
 require_once 'include/require_auth.php';
+require_once __DIR__ . '/../includes/contact_messages.php';
+$connection->query(CONTACT_TABLE_SQL);
 ?>
 
 <body> 
@@ -119,7 +121,7 @@ require_once 'include/require_auth.php';
                                                  <td><?php echo htmlentities($row['email']); ?></td>
                                                  <td><?php echo htmlentities($row['phone']); ?></td>
                                                  <td>
-                                                     <span class="badge bg-info"><?php echo ucfirst(str_replace('-', ' ', $row['service'])); ?></span>
+                                                     <span class="badge bg-info"><?php echo htmlentities(ucfirst(str_replace('-', ' ', $row['service']))); ?></span>
                                                  </td>
                                                  <td>
                                                      <div style="max-width: 300px; word-wrap: break-word;">
