@@ -123,6 +123,37 @@ function renewalSaveSettings(PDO $db, array $values) {
     }
 }
 
+/**
+ * Changes every time an approval is revoked. Member sessions remember the value they were allowed in with
+ * ($_SESSION['renewal_ok']), so after a revoke every logged-in member is checked again on their next click.
+ */
+function renewalAccessStamp(PDO $db) {
+    try {
+        return 'ok:' . $db->query("SELECT setting_value FROM renewal_settings WHERE setting_key = 'access_stamp'")->fetchColumn();
+    } catch (PDOException $e) {
+        return 'ok:'; // table not created yet
+    }
+}
+
+/**
+ * Take back an approval. $newStatus 'pending' = review the same payment again,
+ * 'rejected' = the member sees $reason and must submit a new payment. Returns false if it was not approved.
+ */
+function renewalRevoke(PDO $db, $id, $newStatus, $reason, $adminId) {
+    if (!in_array($newStatus, ['pending', 'rejected'], true)) return false;
+    // The member never sees the note of a pending request, so it can say what happened
+    $note = $newStatus === 'pending' ? trim('Approval revoked. ' . $reason) : $reason;
+    $stmt = $db->prepare("UPDATE subscription_renewals
+        SET status = ?, admin_notes = ?, reviewed_by = ?, reviewed_at = NOW()
+        WHERE id = ? AND status = 'approved'");
+    $stmt->execute([$newStatus, $note, $adminId, $id]);
+    if (!$stmt->rowCount()) return false;
+
+    $db->prepare("INSERT INTO renewal_settings (setting_key, setting_value) VALUES ('access_stamp', ?)
+                  ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([bin2hex(random_bytes(8))]);
+    return true;
+}
+
 /** True once the normal-price deadline has passed. */
 function renewalIsLate(array $settings) {
     $deadline = strtotime(($settings['deadline'] ?: '2026-12-31') . ' 23:59:59');

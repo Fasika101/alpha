@@ -2,7 +2,7 @@
 /**
  * Subscription Renewal approvals (Platinum & Diamond distributors).
  * Super admin checks each payment screenshot and approves or rejects it.
- * Approved members can log in to the member area again.
+ * Approved members can log in to the member area again. An approval can be revoked.
  */
 require_once 'include/require_auth.php';
 require_once __DIR__ . '/../users/config/config.php';   // DB credentials (not in git)
@@ -39,6 +39,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $_SESSION['error'] = 'This request was already reviewed.';
             }
+        }
+    } elseif ($action === 'revoke') {
+        $newStatus = ($_POST['revoke_to'] ?? '') === 'rejected' ? 'rejected' : 'pending';
+        if ($newStatus === 'rejected' && $notes === '') {
+            $_SESSION['error'] = 'Please give a reason for rejecting. Nothing was changed.';
+        } elseif (renewalRevoke($pdo, $id, $newStatus, $notes, $adminId)) {
+            $_SESSION['success'] = $newStatus === 'pending'
+                ? 'Approval revoked. The payment is back in Pending and the member is blocked until you approve it.'
+                : 'Approval revoked. The member is blocked, will see your reason and must upload a new proof.';
+        } else {
+            $_SESSION['error'] = 'This renewal is not approved any more, so nothing was changed.';
         }
     } elseif ($action === 'settings') {
         $vals = [
@@ -295,7 +306,7 @@ include 'header.php';
                             <thead>
                             <tr>
                                 <th>#</th><th>Member</th><th>Package</th><th>Type</th><th>Amount</th>
-                                <th>Paid to</th><th>Reference</th><th>Screenshot</th><th>Submitted</th><th>Status</th><th>Action</th>
+                                <th>Paid to</th><th>Reference</th><th>Screenshot</th><th>Submitted</th><th>Status</th><th class="all">Action</th>
                             </tr>
                             </thead>
                             <tbody>
@@ -350,6 +361,8 @@ include 'header.php';
                                         <?php if ($r['status'] === 'pending'): ?>
                                             <button class="btn btn-sm btn-success review-btn" data-action="approve" data-id="<?php echo (int)$r['id']; ?>" data-name="<?php echo h($name ?: $r['username']); ?>" data-amount="<?php echo number_format((float)$r['amount'], 2); ?>"><i class="ri-check-line"></i> Approve</button>
                                             <button class="btn btn-sm btn-danger review-btn" data-action="reject" data-id="<?php echo (int)$r['id']; ?>" data-name="<?php echo h($name ?: $r['username']); ?>" data-amount="<?php echo number_format((float)$r['amount'], 2); ?>"><i class="ri-close-line"></i> Reject</button>
+                                        <?php elseif ($r['status'] === 'approved'): ?>
+                                            <button class="btn btn-sm btn-outline-danger review-btn" data-action="revoke" data-id="<?php echo (int)$r['id']; ?>" data-name="<?php echo h($name ?: $r['username']); ?>" data-amount="<?php echo number_format((float)$r['amount'], 2); ?>"><i class="ri-arrow-go-back-line"></i> Revoke</button>
                                         <?php else: ?>
                                             <span class="text-muted">-</span>
                                         <?php endif; ?>
@@ -379,7 +392,7 @@ include 'header.php';
     </div>
 </div>
 
-<!-- Approve / reject modal -->
+<!-- Approve / reject / revoke modal -->
 <div class="modal fade" id="reviewModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <form method="POST" class="modal-content">
@@ -389,6 +402,16 @@ include 'header.php';
             <div class="modal-header"><h5 class="modal-title" id="rvTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
             <div class="modal-body">
                 <p id="rvText" class="mb-3"></p>
+                <div id="rvRevoke" class="mb-3 d-none">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="radio" name="revoke_to" id="rvToPending" value="pending" checked>
+                        <label class="form-check-label" for="rvToPending"><strong>Move back to Pending</strong><br><span class="text-muted small">Approved by mistake. You can check the same screenshot again.</span></label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="revoke_to" id="rvToRejected" value="rejected">
+                        <label class="form-check-label" for="rvToRejected"><strong>Reject the payment</strong><br><span class="text-muted small">The member sees your reason and must upload a new proof.</span></label>
+                    </div>
+                </div>
                 <label class="form-label" id="rvLabel"></label>
                 <textarea name="admin_notes" id="rvNotes" class="form-control" rows="3"></textarea>
             </div>
@@ -422,15 +445,29 @@ $(function () {
         bootstrap.Modal.getOrCreateInstance(document.getElementById('shotModal')).show();
     });
 
+    // Rejecting needs a reason, everything else has an optional note
+    function setReasonNeeded(needed) {
+        $('#rvLabel').text(needed ? 'Reason (shown to the member)' : 'Note (optional)');
+        $('#rvNotes').prop('required', needed);
+    }
+    $('input[name=revoke_to]').on('change', function () { setReasonNeeded(this.value === 'rejected'); });
+
     $(document).on('click', '.review-btn', function () {
-        var b = $(this), approve = b.data('action') === 'approve';
-        $('#rvAction').val(b.data('action'));
+        var b = $(this), action = b.data('action');
+        var t = {
+            approve: { title: 'Approve renewal', text: 'Confirm you received', end: '? The member will be able to log in normally.', button: 'Approve', css: 'btn-success' },
+            reject:  { title: 'Reject renewal', text: 'Reject the payment of', end: '?', button: 'Reject', css: 'btn-danger' },
+            revoke:  { title: 'Revoke approval', text: 'Take back the approval of', end: '? The member loses access to the member area right away.', button: 'Revoke', css: 'btn-danger' }
+        }[action];
+        $('#rvAction').val(action);
         $('#rvId').val(b.data('id'));
-        $('#rvTitle').text(approve ? 'Approve renewal' : 'Reject renewal');
-        $('#rvText').html((approve ? 'Confirm you received <strong>$' : 'Reject the payment of <strong>$') + b.data('amount') + '</strong> from <strong>' + $('<div>').text(b.data('name')).html() + '</strong>?' + (approve ? ' The member will be able to log in normally.' : ''));
-        $('#rvLabel').text(approve ? 'Note (optional)' : 'Reason (shown to the member)');
-        $('#rvNotes').val('').prop('required', !approve);
-        $('#rvSubmit').text(approve ? 'Approve' : 'Reject').attr('class', 'btn ' + (approve ? 'btn-success' : 'btn-danger'));
+        $('#rvTitle').text(t.title);
+        $('#rvText').empty().append(document.createTextNode(t.text + ' '), $('<strong>').text('$' + b.data('amount')), ' from ', $('<strong>').text(b.data('name')), document.createTextNode(t.end));
+        $('#rvRevoke').toggleClass('d-none', action !== 'revoke');
+        $('#rvToPending').prop('checked', true);
+        $('#rvNotes').val('');
+        setReasonNeeded(action === 'reject');
+        $('#rvSubmit').text(t.button).attr('class', 'btn ' + t.css);
         bootstrap.Modal.getOrCreateInstance(document.getElementById('reviewModal')).show();
     });
 });

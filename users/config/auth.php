@@ -177,7 +177,8 @@ $mlmAuth = new MLMAuth();
  * can only see renewal.php (and log out).
  */
 require_once __DIR__ . '/renewal.php';
-if ($mlmAuth->isLoggedIn() && empty($_SESSION['renewal_ok'])) {
+$renewalStamp = $mlmAuth->isLoggedIn() ? renewalAccessStamp(getDB()) : null;
+if ($renewalStamp !== null && ($_SESSION['renewal_ok'] ?? null) !== $renewalStamp) {
     $renewalScript = basename($_SERVER['SCRIPT_NAME'] ?? '');
     if (!in_array($renewalScript, ['renewal.php', 'logout.php'], true)) {
         $renewalNeeded = null;
@@ -187,7 +188,7 @@ if ($mlmAuth->isLoggedIn() && empty($_SESSION['renewal_ok'])) {
             error_log('Renewal check error: ' . $e->getMessage());
         }
         if ($renewalNeeded === null) {
-            $_SESSION['renewal_ok'] = true;
+            $_SESSION['renewal_ok'] = $renewalStamp;
         } else {
             $renewalDir = basename(dirname($_SERVER['SCRIPT_NAME'] ?? ''));
             $renewalUrl = in_array($renewalDir, ['api', 'config'], true) ? '../renewal.php' : 'renewal.php';

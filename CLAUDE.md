@@ -108,6 +108,12 @@ Other details:
 
 ## Feature log
 
+### Revoke an approved renewal (Dec 2026)
+- `super/subscription_renewals.php`: approved rows have a **Revoke** button. It moves the payment back to `pending` (approved by mistake)
+  or to `rejected` (reason required, shown to the member). Logic: `renewalRevoke()` in `users/config/renewal.php`.
+- Revoking blocks members who are already logged in: it changes `access_stamp` in `renewal_settings`, and `$_SESSION['renewal_ok']`
+  holds the stamp (`renewalAccessStamp()`) the member was let in with. The gate in `users/config/auth.php` re-checks when they differ.
+
 ### Contact form and admin messages (Dec 2026)
 - **Problem:** the public form posted to the template author's demo server, `contact_table` did not exist, and `super/view-contact.php`
   had a syntax error. Messages never reached the admin.
@@ -208,9 +214,9 @@ account, upload a screenshot, and be approved by the super admin before they can
 - `users/config/renewal.php`: all logic (shared by member + admin side). Creates the tables automatically
   (`renewalEnsureTables`), reads settings, works out package, type, price and the latest request.
   The main entry point is `renewalRequirement($pdo, $userId, $role)`. It returns `null` when the user may use the portal.
-- `users/config/auth.php`: the **gate** at the bottom. For a logged-in user without `$_SESSION['renewal_ok']`, it checks
+- `users/config/auth.php`: the **gate** at the bottom. For a logged-in user without a current `$_SESSION['renewal_ok']`, it checks
   `renewalRequirement()`. If renewal is needed it redirects to `renewal.php` (API/AJAX calls get a 403 JSON response with `renewal_required: true`).
-  Once the user is OK it caches `renewal_ok` in the session. `login()` clears that flag so every login re-checks.
+  Once the user is OK it caches `renewal_ok` (the access stamp) in the session. `login()` clears that flag so every login re-checks.
 - `users/renewal.php`: member page (standalone, no sidebar). Shows the amount, a countdown to the deadline, the price table,
   bank account cards with copy buttons, and the screenshot upload (images only, max 5 MB, CSRF protected).
   It also shows the "under review" state and the reject reason. The amount is always worked out on the server.

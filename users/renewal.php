@@ -13,7 +13,7 @@ $req = renewalRequirement($db, $userId, $_SESSION['role'] ?? null);
 
 // Nothing to renew (or already approved) -> into the member area
 if ($req === null) {
-    $_SESSION['renewal_ok'] = true;
+    $_SESSION['renewal_ok'] = $renewalStamp; // from config/auth.php
     header('Location: dashboard.php');
     exit();
 }
